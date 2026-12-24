@@ -89,6 +89,9 @@ public class MpvPlayer extends AbstractPlayer {
     public void initPlayer() {
         synchronized (lock) { if (handle != 0 || released) return;
         handle = nativeCreate(surface, renderMode);
+        if (handle != 0 && appContext != null) {
+            try { new FileWriter(new File(appContext.getFilesDir(), "mpv-running.marker")).close(); } catch (Throwable ignored) { }
+        }
         }
         if (handle == 0 && mPlayerEventListener != null) mPlayerEventListener.onError();
     }
@@ -111,7 +114,8 @@ public class MpvPlayer extends AbstractPlayer {
     }
     private void prepareAsyncLocked() {
         if (released) return;
-        if (handle == 0) { handle = nativeCreate(surface, renderMode); }
+        if (handle == 0) { handle = nativeCreate(surface, renderMode);
+            if (handle != 0 && appContext != null) { try { new FileWriter(new File(appContext.getFilesDir(), "mpv-running.marker")).close(); } catch (Throwable ignored) { } } }
         if (handle == 0 || dataSource == null) {
             if (mPlayerEventListener != null) mPlayerEventListener.onError();
             return;
@@ -235,6 +239,7 @@ public class MpvPlayer extends AbstractPlayer {
         synchronized (lock) {
             if (handle != 0) { nativeDestroy(handle); handle = 0; }
         }
+        if (appContext != null) { try { new File(appContext.getFilesDir(), "mpv-running.marker").delete(); } catch (Throwable ignored) { } }
     }
 
     @Override

@@ -70,6 +70,16 @@ public class App extends MultiDexApplication {
         } else if (Hawk.get(HawkConfig.PLAY_TYPE, 2) == 0) {
             Hawk.put(HawkConfig.PLAY_TYPE, 2);
         }
+        // 防 MPV 崩溃循环：上次 MPV 运行标记未清除（崩溃/被杀），自动回退 EXO，
+        // 不让默认 MPV 把应用锁死。崩溃日志保留在 files/mpv-crash.log，设置-关于可复制。
+        try {
+            java.io.File marker = new java.io.File(getFilesDir(), "mpv-running.marker");
+            if (marker.exists()) {
+                marker.delete();
+                if (Hawk.get(HawkConfig.PLAY_TYPE, 2) == 3) Hawk.put(HawkConfig.PLAY_TYPE, 2);
+                if (Hawk.get(HawkConfig.LIVE_PLAY_TYPE, 2) == 3) Hawk.put(HawkConfig.LIVE_PLAY_TYPE, 2);
+            }
+        } catch (Throwable ignored) { }
         // 详细运行日志默认关闭：排查爬虫源 / 接口问题时用户自己去「设置 → 日志与诊断」打开
         if (!Hawk.contains(HawkConfig.DIAGNOSTIC_LOG_VERBOSE)) Hawk.put(HawkConfig.DIAGNOSTIC_LOG_VERBOSE, false);
     }

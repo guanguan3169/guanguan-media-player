@@ -114,6 +114,30 @@ internal fun AboutDialog(
             icon = Icons.Rounded.CloudSync,
             tags = listOf("第三方服务"),
         )
+        val crashLog = remember(context) {
+            runCatching {
+                val f = java.io.File(context.filesDir, "mpv-crash.log")
+                if (f.isFile && f.length() > 0) f.readText().takeLast(4096) else null
+            }.getOrNull()
+        }
+        if (crashLog != null) {
+            SettingsFormHint(
+                "检测到 MPV 崩溃日志，点此复制发给开发者：\n" + crashLog,
+                icon = Icons.Rounded.Description,
+                tags = listOf("MPV 崩溃日志"),
+            )
+            Text(
+                "复制 MPV 崩溃日志",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("MPV崩溃日志", crashLog))
+                    Toast.makeText(context, "崩溃日志已复制", Toast.LENGTH_SHORT).show()
+                }.padding(vertical = 6.dp),
+            )
+        }
         Text(
             "© 2026 劈卡",
             fontSize = 11.sp,
