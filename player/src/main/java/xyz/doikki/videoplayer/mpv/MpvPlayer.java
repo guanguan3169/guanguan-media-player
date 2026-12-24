@@ -6,6 +6,10 @@ import android.os.Build;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.Map;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
@@ -36,7 +40,11 @@ public class MpvPlayer extends AbstractPlayer {
         return false;
     }
 
+    private final Object lock = new Object();
+    private final Context appContext;
     private long handle;
+    private int renderMode;
+    private long voMissingSince;
     private String dataSource;
     private Map<String, String> headers;
     private Surface surface;
@@ -51,12 +59,32 @@ public class MpvPlayer extends AbstractPlayer {
     private boolean looping;
 
     public MpvPlayer(Context context) {
+        appContext = context != null ? context.getApplicationContext() : null;
+        installCrashLogger();
+    }
+
+    private static volatile boolean crashLoggerInstalled;
+    /** 崩溃落盘：Java 层未捕获异常写 files/mpv-crash.log，诊断报告带出，不吞。 */
+    private void installCrashLogger() {
+        if (crashLoggerInstalled || appContext == null) return;
+        crashLoggerInstalled = true;
+        Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                e.printStackTrace(new PrintWriter(sw));
+                try (FileWriter fw = new FileWriter(new File(appContext.getFilesDir(), "mpv-crash.log"), true)) {
+                    fw.write(System.currentTimeMillis() + " thread=" + t.getName() + "\n" + sw + "\n");
+                }
+            } catch (Throwable ignored) { }
+            if (prev != null) prev.uncaughtException(t, e);
+        });
     }
 
     @Override
     public void initPlayer() {
         if (handle != 0) return;
-        handle = nativeCreate(surface);
+        handle = nativeCreate(surface, renderMode);
         if (handle == 0 && mPlayerEventListener != null) mPlayerEventListener.onError();
     }
 
@@ -108,6 +136,8 @@ public class MpvPlayer extends AbstractPlayer {
             while (!released && handle != 0) {
                 try { Thread.sleep(250); } catch (InterruptedException e) { return; }
                 if (released || handle == 0) return;
+                synchronized (lock) {
+                if (released || handle == 0) return;
                 int w = (int) nativeGetPropertyDouble(handle, "dwidth");
                 int h = (int) nativeGetPropertyDouble(handle, "dheight");
                 if (w > 0 && h > 0 && (w != videoWidth || h != videoHeight)) {
@@ -137,9 +167,23 @@ public class MpvPlayer extends AbstractPlayer {
                         }
                     }
                 }
+                // 渲染降级链：起播后 current-vo 持续为空（vo 初始化失败、视频轨被丢）
+                // 超过 3 秒，自动重建下一档渲染模式并恢复进度，不让用户手动切。
+                if (prepared && renderMode < 2) {
+                    String vo = nativeGetPropertyString(handle, "current-vo");
+                    if (vo == null || vo.isEmpty()) {
+                        if (voMissingSince == 0) voMissingSince = System.currentTimeMillis();
+                        else if (System.currentTimeMillis() - voMissingSince > 3000) {
+                            voMissingSince = 0;
+                            fallbackRenderMode();
+                            continue;
+                        }
+                    } else voMissingSince = 0;
+                }
                 if (prepared && !completed && nativeGetPropertyFlag(handle, "eof-reached")) {
                     completed = true;
                     if (mPlayerEventListener != null) mPlayerEventListener.onCompletion();
+                }
                 }
             }
         }, "mpv-poll");
@@ -171,7 +215,9 @@ public class MpvPlayer extends AbstractPlayer {
     public void release() {
         released = true;
         if (pollThread != null) pollThread.interrupt();
-        if (handle != 0) { nativeDestroy(handle); handle = 0; }
+        synchronized (lock) {
+            if (handle != 0) { nativeDestroy(handle); handle = 0; }
+        }
     }
 
     @Override
@@ -221,6 +267,42 @@ public class MpvPlayer extends AbstractPlayer {
         if (handle != 0) nativeSetOption(handle, "speed", String.valueOf(speed));
     }
 
+    private void fallbackRenderMode() {
+        synchronized (lock) {
+            long pos = getCurrentPosition();
+            boolean wasPaused = handle != 0 && nativeGetPropertyFlag(handle, "pause");
+            long old = handle;
+            handle = 0;
+            if (old != 0) nativeDestroy(old);
+            renderMode++;
+            prepared = false;
+            completed = false;
+            videoWidth = 0; videoHeight = 0;
+            handle = nativeCreate(surface, renderMode);
+            if (handle == 0 || dataSource == null) {
+                if (mPlayerEventListener != null) mPlayerEventListener.onError();
+                return;
+            }
+            if (headers != null) {
+                StringBuilder hf = new StringBuilder();
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    if (e.getKey() == null || e.getValue() == null) continue;
+                    if ("User-Agent".equalsIgnoreCase(e.getKey())) nativeSetOption(handle, "user-agent", e.getValue());
+                    else {
+                        if (hf.length() > 0) hf.append(',');
+                        hf.append(e.getKey()).append(": ").append(e.getValue().replace(",", "\\,"));
+                    }
+                }
+                if (hf.length() > 0) nativeSetOption(handle, "http-header-fields", hf.toString());
+            }
+            nativeSetOption(handle, "loop-file", looping ? "inf" : "no");
+            nativeSetOption(handle, "speed", String.valueOf(speed));
+            nativeLoad(handle, dataSource);
+            if (pos > 0) nativeSeek(handle, pos / 1000.0);
+            if (wasPaused) nativeSetPause(handle, true);
+        }
+    }
+
     /** 诊断信息：vo/hwdec/尺寸/wid 绑定状态，进诊断报告方便截图反馈 */
     public String describePlayerMeta() {
         if (handle == 0) return "MPV 未初始化";
@@ -231,6 +313,29 @@ public class MpvPlayer extends AbstractPlayer {
         sb.append(", size=").append(videoWidth).append('x').append(videoHeight);
         sb.append(", surface=").append(surface != null && surface.isValid() ? "已绑定" : "未绑定");
         sb.append(", ao=").append(nativeGetPropertyString(handle, "current-ao"));
+        sb.append(", mode=").append(renderMode);
+        sb.append(", vid=").append(nativeGetPropertyString(handle, "vid"));
+        String logs = nativeGetLogs(handle);
+        if (logs != null && !logs.isEmpty()) {
+            String[] lines = logs.split("\n");
+            sb.append("\n【MPV日志】");
+            for (int i = Math.max(0, lines.length - 15); i < lines.length; i++) {
+                if (!lines[i].isEmpty()) sb.append("\n").append(lines[i]);
+            }
+        }
+        if (appContext != null) {
+            try {
+                File f = new File(appContext.getFilesDir(), "mpv-crash.log");
+                if (f.isFile() && f.length() > 0) {
+                    byte[] buf = new byte[(int) Math.min(f.length(), 4096)];
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                        in.skip(Math.max(0, f.length() - buf.length));
+                        int n = in.read(buf);
+                        if (n > 0) sb.append("\n【崩溃日志】\n").append(new String(buf, 0, n));
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
         return sb.toString();
     }
 
@@ -238,7 +343,8 @@ public class MpvPlayer extends AbstractPlayer {
     @Override public long getTcpSpeed() { return 0; }
 
     private static native boolean nativeAvailable();
-    private native long nativeCreate(Surface surface);
+    private native long nativeCreate(Surface surface, int mode);
+    private native String nativeGetLogs(long handle);
     private native String nativeGetPropertyString(long handle, String name);
     private native void nativeDestroy(long handle);
     private native boolean nativeLoad(long handle, String url);
