@@ -91,7 +91,7 @@ android {
             minSdk 26
             ndk {
                 // The host APK and its runtime plugins cover both supported ARM ABIs.
-                abiFilters 'armeabi-v7a', 'arm64-v8a'
+                abiFilters 'arm64-v8a' // 个人版只留 arm64，砍体积（手机/雷电均可用）
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
