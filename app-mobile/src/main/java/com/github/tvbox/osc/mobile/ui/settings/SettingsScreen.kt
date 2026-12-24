@@ -84,7 +84,6 @@ fun SettingsScreen(
     onCacheCleared: () -> Unit = {},
     onCacheManage: () -> Unit = {},
     onLogSettings: () -> Unit = {},
-    onPluginManager: () -> Unit = {},
     onBackupSync: () -> Unit = {},
 ) {
     // 首页DIY 的主题文件读取与解析提前在后台做掉，第一次点进去不用现场解析十几套主题
@@ -104,16 +103,12 @@ fun SettingsScreen(
     var cacheSize by remember { mutableStateOf<String?>(null) }
     var showDisclaimer by remember { mutableStateOf(false) }
     val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
-    var installedPluginCount by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
         // 和「存储与缓存」页同一份统计（同样的目录归类、同样的单位换算），两边数字对得上
         cacheSize = runCatching {
             formatBytes(com.github.tvbox.osc.mobile.cache.CacheCenter.scan(context).total)
         }.getOrNull()
-        installedPluginCount = withContext(Dispatchers.IO) {
-            com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller.installedPlugins(context).size
-        }
     }
 
     // 扩展插件登记的设置项：order < 0 排在该组本体行前面，其余排在后面；
@@ -248,10 +243,6 @@ fun SettingsScreen(
         val tailGroups: @Composable () -> Unit = {
             SettingsGroup("其他") {
                 ExtensionRows("其他", before = true)
-                SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Green, title = "插件管理",
-                    value = installedPluginCount?.let { "$it 个已安装 · 独立更新" } ?: "读取中…",
-                    onClick = onPluginManager,
-                )
                 SettingsRow(icon = Icons.Rounded.History, iconColor = SettingsTint.Cyan, title = "更新日志",
                     value = "v${versionName(context)}",
                     onClick = onChangelog,

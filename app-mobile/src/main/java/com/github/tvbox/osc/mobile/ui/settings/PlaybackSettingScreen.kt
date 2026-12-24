@@ -146,7 +146,6 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
         Pref(PlaybackPrefs.nextEpisodePrecacheLevel) { PlaybackPrefs.nextEpisodePrecacheLevel = it }
     }
     val nextSeamless = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodeSeamless) { PlaybackPrefs.nextEpisodeSeamless = it } }
-    val media3Installed = remember { com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3") }
     val autoPlay = remember(resetKey) { Pref(PlaybackPrefs.autoPlay) { PlaybackPrefs.autoPlay = it } }
     val playerBg = remember(resetKey) { Pref(PlaybackPrefs.playerBackground) { PlaybackPrefs.playerBackground = it } }
     val resume = remember(resetKey) { Pref(PlaybackPrefs.resumeProgress) { PlaybackPrefs.resumeProgress = it } }
@@ -354,7 +353,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 onCheckedChange = nextPreload::set,
             )
             if (nextPreload.value) {
-                val exoPrecacheReady = engine.value != 1 && media3Installed
+                val exoPrecacheReady = engine.value != 1
                 SettingsSwitchRow(
                     title = "下一集预缓存",
                     subtitle = if (exoPrecacheReady) {

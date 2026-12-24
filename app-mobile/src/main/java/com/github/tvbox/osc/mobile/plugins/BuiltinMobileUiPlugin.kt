@@ -6,10 +6,10 @@ import com.github.tvbox.osc.mobile.ui.KoreplayApp
 import com.github.tvbox.osc.mobile.ui.player.PipController
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 
-class BuiltinMobileUiPlugin : MobileUiPlugin {
-    override fun fontScale(): Float = ThemeState.config.value.fontScale.factor.also { ThemeState.appliedFontFactor = it }
+class BuiltinMobileUiPlugin {
+    fun fontScale(): Float = ThemeState.config.value.fontScale.factor.also { ThemeState.appliedFontFactor = it }
 
-    override fun mount(activity: MainActivity) {
+    fun mount(activity: MainActivity) {
         PipController.attach(activity)
         // 冷启动：首页快照和轮播 TMDB 素材趁 Compose 首帧之前在后台读好
         runCatching {
@@ -23,7 +23,7 @@ class BuiltinMobileUiPlugin : MobileUiPlugin {
         activity.setContent { KoreplayApp(onDecline = { activity.finishFromUserBack() }) }
     }
 
-    override fun onUserLeave(activity: MainActivity) = PipController.onUserLeaveHint(activity)
-    override fun onPictureInPicture(active: Boolean) = PipController.onModeChanged(active)
-    override fun unmount(activity: MainActivity) = PipController.detach(activity)
+    fun onUserLeave(activity: MainActivity) = PipController.onUserLeaveHint(activity)
+    fun onPictureInPicture(active: Boolean) = PipController.onModeChanged(active)
+    fun unmount(activity: MainActivity) = PipController.detach(activity)
 }

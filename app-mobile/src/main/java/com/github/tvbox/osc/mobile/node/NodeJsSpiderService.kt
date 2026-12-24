@@ -1,8 +1,6 @@
 package com.github.tvbox.osc.mobile.node
 
 import android.content.Context
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
-import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,15 +8,12 @@ import kotlinx.coroutines.flow.StateFlow
 /** UI-facing facade. Merely observing status never requires an installed runtime. */
 object NodeJsSpiderService {
     class NodeSpiderException(message: String) : Exception(message)
-    private val unavailable = MutableStateFlow(NodeServiceState(step = "尚未安装 Node 插件"))
+    private val unavailable = MutableStateFlow(NodeServiceState(step = "Node 运行时不可用"))
     private val engine: NodePlugin? by lazy {
-        if (!CapabilityBootstrap.hasCapability("node")) null else {
-            ReleaseIntegrity.requireCapability("node")
-            Class.forName("com.github.tvbox.osc.mobile.node.NodeJsSpiderEngine")
-                .getField("INSTANCE").get(null) as NodePlugin
-        }
+        Class.forName("com.github.tvbox.osc.mobile.node.NodeJsSpiderEngine")
+            .getField("INSTANCE").get(null) as NodePlugin
     }
-    private fun requireEngine(): NodePlugin = engine ?: throw NodeSpiderException("尚未安装 Node 插件，请到插件管理中自行安装")
+    private fun requireEngine(): NodePlugin = engine ?: throw NodeSpiderException("Node 运行时不可用")
     val state: StateFlow<NodeServiceState> get() = engine?.state ?: unavailable
     val serverBaseUrl: String get() = engine?.serverBaseUrl.orEmpty()
     var onToast: ((String) -> Unit)?
@@ -48,5 +43,5 @@ object NodeJsSpiderService {
     suspend fun callSpider(key: String, type: Int, method: String, args: Map<String, Any?> = emptyMap(), api: String? = null, expectedUrl: String? = null): JsonObject =
         requireEngine().callSpider(key, type, method, args, api, expectedUrl)
     suspend fun clearCache(context: Context, url: String, resetProfile: Boolean = false) = requireEngine().clearCache(context, url, resetProfile)
-    suspend fun logs(context: Context, url: String = NodeJsApiStore.activeUrl()): List<String> = engine?.logs(context, url) ?: listOf("尚未安装 Node 插件")
+    suspend fun logs(context: Context, url: String = NodeJsApiStore.activeUrl()): List<String> = engine?.logs(context, url) ?: listOf("Node 运行时不可用")
 }

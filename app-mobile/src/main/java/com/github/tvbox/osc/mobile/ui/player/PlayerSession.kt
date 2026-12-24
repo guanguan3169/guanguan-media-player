@@ -84,10 +84,8 @@ private const val PLAYBACK_ERROR_HINT = "播放出错，换条线路或换播放
 
 class PlayerSession(context: Context) : SeamlessQueueDriver {
 
-    private val media3Available get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")
-    private val ijkAvailable get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ijk")
     private fun xyz.doikki.videoplayer.player.AbstractPlayer?.installedExo(): ExoPlayer? =
-        if (media3Available) this as? ExoPlayer else null
+        this as? ExoPlayer
 
     private val appContext = context.applicationContext
 
@@ -517,12 +515,6 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
-        val capability = if (engine == 1) "ijk" else if (engine == 3) null else "media3"
-        if (capability != null && !com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
-            message = "尚未安装 ${if (engine == 1) "IJK" else "Exo"} 插件，请到设置的插件管理中自行安装。"
-            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
-            return
-        }
         updateWatchTime(playing = false, flush = true)
         clearSubtitleOutput()
         discChapters = emptyList()
@@ -618,7 +610,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
-        if (!request.preloadCacheKey.isNullOrBlank() && engine == 2 && media3Available) {
+        if (!request.preloadCacheKey.isNullOrBlank() && engine == 2) {
             playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
         }
         videoView.setUrl(request.url, playHeaders)
@@ -967,8 +959,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     fun tracks(kind: TrackKind): List<TrackInfoBean> {
         val player = videoView.mediaPlayer ?: return emptyList()
         val info = when {
-            ijkAvailable && player is IjkMediaPlayer -> player.trackInfo
-            media3Available && player is ExoPlayer -> player.trackInfo
+            player is IjkMediaPlayer -> player.trackInfo
+            player is ExoPlayer -> player.trackInfo
             else -> null
         } ?: return emptyList()
         return when (kind) {
@@ -987,8 +979,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         updateWatchTime(playing = false)
         player.pause()
         when {
-            ijkAvailable && player is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
-            media3Available && player is ExoPlayer -> player.setTrack(bean, key)
+            player is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
+            player is ExoPlayer -> player.setTrack(bean, key)
         }
         if (kind == TrackKind.Subtitle) {
             externalSubtitleUrl = ""
@@ -1452,7 +1444,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         cacheKey: String?,
         cachedBytes: Long,
     ): Boolean {
-        if (!media3Available || engine != 2) return false
+        if (engine != 2) return false
         val exo = videoView.mediaPlayer.installedExo() ?: return false
         if (playState == VideoView.STATE_IDLE || playState == VideoView.STATE_ERROR || playState == VideoView.STATE_PREPARING) {
             return false
@@ -1665,7 +1657,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         subtitleView.bindToMediaPlayer(player)
         if (firstBind) {
             externalSubtitleUrl = request?.subtitle.orEmpty()
-            if (!audioModeOverridden && media3Available && player is ExoPlayer) {
+            if (!audioModeOverridden && player is ExoPlayer) {
                 val info = player.trackInfo
                 audioOnly = request?.audioOnly == true || isAudioUrl(request?.url.orEmpty()) ||
                     (info.audio.isNotEmpty() && info.video.isEmpty())
@@ -1673,9 +1665,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             }
         }
         val external = externalSubtitleUrl
-        val externalPgs = media3Available && player is ExoPlayer && isPgsSubtitle(external)
+        val externalPgs = player is ExoPlayer && isPgsSubtitle(external)
         if (external.isNotBlank() && !externalPgs && firstBind) selectExternalSubtitle(external)
-        if (ijkAvailable && player is IjkMediaPlayer) {
+        if (player is IjkMediaPlayer) {
             player.setOnTimedTextListener { _, text ->
                 val body = text?.text ?: return@setOnTimedTextListener
                 subtitleView.post {
@@ -1685,7 +1677,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 }
             }
         }
-        if (media3Available && player is ExoPlayer) {
+        if (player is ExoPlayer) {
             val generation = subtitleGeneration
             player.setOnCuesListener { cues ->
                 exoSubtitleView.post {
@@ -1712,7 +1704,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         android.net.Uri.parse(uri).path?.endsWith(".sup", ignoreCase = true) == true
 
     private fun updateSubtitleVisibility() {
-        val useExo = media3Available && videoView.mediaPlayer is ExoPlayer &&
+        val useExo = videoView.mediaPlayer is ExoPlayer &&
             (externalSubtitleUrl.isBlank() || isPgsSubtitle(externalSubtitleUrl))
         exoSubtitleView.visibility = if (subtitleOn && useExo) View.VISIBLE else View.GONE
         subtitleView.visibility = if (subtitleOn && !useExo) View.VISIBLE else View.GONE
@@ -2107,13 +2099,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             .append('\n')
         builder.append("【播放内核】").append(when (engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" })
         when {
-            media3Available && player is ExoPlayer -> builder
+            player is ExoPlayer -> builder
                 .append("，音频解码 ").append(player.describeAudioDecodeMode())
                 .append("，视频解码 ")
                 .append(Hawk.get(ExoPlayer.VIDEO_DECODE_KEY, 0).let {
                     if (it == xyz.doikki.videoplayer.exo.MobileDecodeTrackSelector.SOFTWARE) "软解" else "自动"
                 })
-            ijkAvailable && player is IjkMediaPlayer -> builder.append("（IJK）")
+            player is IjkMediaPlayer -> builder.append("（IJK）")
             player is xyz.doikki.videoplayer.mpv.MpvPlayer -> builder.append("，").append(player.describePlayerMeta())
         }
         builder.append('\n')
@@ -2140,8 +2132,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             builder.append('\n')
         }
         val diag = when {
-            media3Available && player is ExoPlayer -> player.playbackDiagnostics
-            ijkAvailable && player is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())
+            player is ExoPlayer -> player.playbackDiagnostics
+            player is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())
             player is xyz.doikki.videoplayer.mpv.MpvPlayer -> mapOf("播放内核" to player.describePlayerMeta())
             else -> emptyMap()
         }

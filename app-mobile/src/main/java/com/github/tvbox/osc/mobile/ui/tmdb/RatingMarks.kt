@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.R
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import java.io.IOException
 import java.io.InputStream
 
@@ -56,15 +55,9 @@ internal fun rememberRatingMarks(): ImageBitmap? {
     val application = LocalContext.current.applicationContext
     val resources = application.resources
     val applicationAssets = application.assets
-    // Standard Android resources stay in the host APK and do not depend on
-    // device-specific support for dynamically mounted plugin assets.
-    val mountedAssets = CapabilityBootstrap.assets()
-    return remember(resources, mountedAssets, applicationAssets) {
+    return remember(resources, applicationAssets) {
         loadRatingMarks { resources.openRawResource(R.drawable.tmdb_rating_marks) }
-            ?: mountedAssets?.let { assets -> loadRatingMarks { assets.open("tmdb-rating-marks.png") } }
-            ?: if (applicationAssets !== mountedAssets) {
-                loadRatingMarks { applicationAssets.open("tmdb-rating-marks.png") }
-            } else null
+            ?: loadRatingMarks { applicationAssets.open("tmdb-rating-marks.png") }
     }
 }
 

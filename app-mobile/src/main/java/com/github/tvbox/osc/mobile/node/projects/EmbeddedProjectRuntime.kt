@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.system.Os
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.node.projects.api.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -383,8 +382,7 @@ object EmbeddedProjectRuntime : ProjectRuntime {
 
 internal object NativeProjectSignals {
     private val loaded: Boolean by lazy {
-        val path = CapabilityBootstrap.libraryPath("node_project_bridge")
-        if (path != null) System.load(path) else System.loadLibrary("node_project_bridge")
+        System.loadLibrary("node_project_bridge")
         true
     }
     fun ensureAvailable() { check(loaded) }

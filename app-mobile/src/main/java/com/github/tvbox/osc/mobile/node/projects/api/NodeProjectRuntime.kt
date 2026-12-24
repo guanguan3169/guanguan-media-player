@@ -1,30 +1,26 @@
 package com.github.tvbox.osc.mobile.node.projects.api
 
 import android.content.Context
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
-import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 
-/** Stable host contract. Implementations are supplied by the independently installed Node plugin. */
+/** Node 项目执行入口：实现为本体内置的 EmbeddedProjectRuntime。 */
 object NodeProjectRuntime {
     const val API_VERSION = 1
     @Volatile private var instance: ProjectRuntime? = null
 
-    fun available(): Boolean = CapabilityBootstrap.hasCapability("node") && runCatching {
+    fun available(): Boolean = runCatching {
         Class.forName("com.github.tvbox.osc.mobile.node.projects.EmbeddedProjectRuntime")
     }.isSuccess
 
     @Synchronized
     fun get(): ProjectRuntime {
-        check(CapabilityBootstrap.hasCapability("node")) { "尚未安装 Node.js 运行时插件，请在插件管理中安装。" }
-        ReleaseIntegrity.requireCapability("node")
         instance?.let { return it }
         val loaded = try {
             Class.forName("com.github.tvbox.osc.mobile.node.projects.EmbeddedProjectRuntime")
                 .getField("INSTANCE").get(null) as ProjectRuntime
         } catch (error: ReflectiveOperationException) {
-            throw IllegalStateException("当前 Node.js 插件不支持项目执行 API v$API_VERSION，请升级 Node.js 运行时插件。", error)
+            throw IllegalStateException("Node.js 项目执行 API v$API_VERSION 不可用。", error)
         } catch (error: LinkageError) {
-            throw IllegalStateException("Node.js 项目执行接口不兼容，请升级本体和运行时插件。", error)
+            throw IllegalStateException("Node.js 项目执行接口不兼容。", error)
         }
         instance = loaded
         return loaded

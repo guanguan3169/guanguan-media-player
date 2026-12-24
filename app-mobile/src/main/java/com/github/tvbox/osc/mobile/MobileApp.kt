@@ -16,7 +16,6 @@ import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
 import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
-import com.github.tvbox.osc.security.ExecutionGuard
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
@@ -49,31 +48,16 @@ class MobileApp : App() {
             }
         }
         if (RestoreRestartActivity.isRestartProcess(base)) return
-        try {
-            com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.install(this)
-        } catch (error: Exception) {
-            ReleaseIntegrity.recordFailure("准备启动组件和插件", "启动组件加载失败", error)
-        } catch (error: LinkageError) {
-            ReleaseIntegrity.recordFailure("准备启动组件和插件", "启动组件加载失败", error)
-        }
     }
 
     override fun onCreate() {
         if (RestoreRestartActivity.isRestartProcess(this)) return
         if (ReleaseIntegrity.failure != null) return
         if (!ReleaseIntegrity.initialize(this)) return
-        ExecutionGuard.install { ReleaseIntegrity.requireCapability(it) }
-        if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
-            // The installer shares appearance preferences with the optional UI.
-            Hawk.init(this).build()
-            return
-        }
-        // 先把 WebView provider 初始化好再挂插件资源：动态挂载 AssetManager 会让 WebView 找不到自己的资源包。
-        // 顺序必须在 super.onCreate() 之前，node 运行时/本机服务初始化要读插件 assets。
+        // 先把 WebView provider 初始化好，顺序必须在 super.onCreate() 之前。
         runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
             .onSuccess { Log.i("WebViewBoot", "provider ready") }
             .onFailure { Log.e("WebViewBoot", "provider init failed", it) }
-        com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.mountAssets(this)
         super.onCreate()
     }
 
@@ -126,9 +110,9 @@ class MobileApp : App() {
         // （短剧自己指定 TextureView，不受影响）
         if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
         // Overlap Node preparation with the rest of Application initialization.
-        // 插件加载失败只当作没有这个能力，不能连累整个启动流程。
+        // Node 桥接失败不能连累整个启动流程。
         runCatching {
-            if (com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("node")) setupNodeSpiderBridge()
+            setupNodeSpiderBridge()
         }.onFailure { error ->
             if (error is VirtualMachineError && error !is InternalError) throw error
             Log.e("MobileApp", "node bridge unavailable", error)

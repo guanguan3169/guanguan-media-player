@@ -261,7 +261,6 @@ fun MobileRoot() {
     val hazeState = rememberHazeState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    val marketState = (activity as? MainActivity)?.pluginMarketState?.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
     val navigationConfig = LocalThemeConfig.current.navigation
@@ -1138,7 +1137,6 @@ fun MobileRoot() {
 
                             Tab.Settings -> SettingsScreen(
                                 onBackupSync = { navForward = true; page = Page.BackupSync },
-                                onPluginManager = { (activity as? com.github.tvbox.osc.mobile.MainActivity)?.openPluginManager() },
                                 onCacheCleared = {
                                     // 爬虫包清掉后按新接口重新拉一遍，不然首页还是旧数据
                                     activity?.let { homeVm.load(it, force = true) }
@@ -1327,39 +1325,13 @@ fun MobileRoot() {
                             },
                         )
                     }
-                    val updates = marketState?.value?.homeUpdates.orEmpty()
-                    val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
-                        activity?.intent?.getBooleanExtra("debug_preview_update_notice", false) == true &&
-                        updates.isEmpty()
-                    ) listOf("Koreplay 本体", "界面插件") else updates.map { it.name }
-                    var updateNoticeHeight by remember { mutableStateOf(0.dp) }
-                    if (previewUpdateNames.isNotEmpty()) {
-                        Box(
-                            Modifier.align(Alignment.BottomCenter).padding(
-                                start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 16.dp,
-                                end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 16.dp,
-                                bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
-                            ).onSizeChanged { updateNoticeHeight = with(density) { it.height.toDp() } },
-                        ) {
-                            com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
-                                com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
-                                    names = previewUpdateNames,
-                                    onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
-                                    onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
-                                    onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
-                                    onDisableNotices = { (activity as? MainActivity)?.setHomeUpdateNoticesEnabled(false) },
-                                )
-                            }
-                        }
-                    }
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
                             start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 6.dp,
                             end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 6.dp,
                             top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp,
-                            bottom = (if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp)) +
-                                (if (updates.isNotEmpty()) updateNoticeHeight + 12.dp else 0.dp),
+                            bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
                         ),
                     )
                 }

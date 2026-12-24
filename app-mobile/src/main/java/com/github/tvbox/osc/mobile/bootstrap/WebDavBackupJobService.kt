@@ -23,7 +23,7 @@ class WebDavBackupJobService : JobService() {
     private val running = mutableMapOf<JobParameters, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        if (!CapabilityBootstrap.hasCapability("ui") || ReleaseIntegrity.failure != null) return false
+        if (ReleaseIntegrity.failure != null) return false
         running[params] = scope.launch {
             try {
                 val retry = withContext(Dispatchers.IO) {
@@ -69,7 +69,6 @@ class WebDavBackupJobService : JobService() {
     companion object {
         private const val BACKUP_CLASS = "com.github.tvbox.osc.mobile.data.backup.WebDavAutoBackup"
 
-        // CapabilityBootstrap mounts the installed plugin on the application's class loader.
         // Class.forName(literal) is rewritten to a hard DEX reference by R8 in release builds.
         private fun backupEntry(context: Context): Class<*>? = try {
             context.classLoader.loadClass(BACKUP_CLASS)
@@ -78,7 +77,6 @@ class WebDavBackupJobService : JobService() {
         }
 
         fun reschedule(context: Context) {
-            if (!CapabilityBootstrap.hasCapability("ui")) return
             try {
                 val entry = backupEntry(context) ?: return
                 entry.getMethod("reschedule", Context::class.java).invoke(null, context.applicationContext)

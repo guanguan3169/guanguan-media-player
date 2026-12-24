@@ -31,7 +31,7 @@ object NodeRuntime {
      */
     fun start(args: List<String>): Int {
         if (!ensureLoaded()) return 4
-        return nativeStartNode(args.toTypedArray(), com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.libraryPath("node"))
+        return nativeStartNode(args.toTypedArray(), null)
     }
 
     fun isRunning(): Boolean {

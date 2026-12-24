@@ -67,12 +67,6 @@ private data class DramaPlayerRoute(val detail: DramaDetail, val episode: Int, v
 /** The short-drama tab is an independent shell with its own five-item bottom bar. */
 @Composable
 fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit) {
-    if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("短剧播放需要 Exo 插件，请到设置的插件管理中自行安装。", Modifier.padding(24.dp))
-        }
-        return
-    }
     val vm: ShortDramaHomeViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val sourceRevision by ShortDramaRepository.sourceRevision.collectAsStateWithLifecycle()

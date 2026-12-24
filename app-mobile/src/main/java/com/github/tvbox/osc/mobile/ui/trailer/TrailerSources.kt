@@ -6,7 +6,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailerSource
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailers
@@ -19,7 +18,7 @@ import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper
 import xyz.doikki.videoplayer.exo.ImdbTrailerMediaCache
 
 internal fun usesTrailerMediaCache(): Boolean =
-    Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2) != 1 && CapabilityBootstrap.hasCapability("media3")
+    Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2) != 1
 
 internal val ImdbTrailerSource.cacheOnly: Boolean get() = mimeType == ImdbTrailerMediaCache.OFFLINE_MP4_FORMAT
 

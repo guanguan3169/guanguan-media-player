@@ -4,7 +4,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.os.StatFs
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.data.HomeSnapshotStore
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbMatcher
@@ -237,26 +236,11 @@ object CacheCenter {
     }
 
     private fun trailerMediaUsage(context: Context): Pair<Long, Int> {
-        if (CapabilityBootstrap.hasCapability("media3")) {
-            val usage = ImdbTrailerMediaCache.usage(context)
-            return usage.bytes to usage.items
-        }
-        // A removed engine can leave a directory-local index and committed spans behind.
-        val directory = File(context.noBackupFilesDir, ImdbTrailerMediaCache.DIRECTORY)
-        val ids = mutableSetOf<String>()
-        var bytes = 0L
-        directory.walkTopDown().filter { it.isFile && it.name.endsWith(".v3.exo") }.forEach {
-            bytes += it.length()
-            ids += it.name.substringBefore('.')
-        }
-        return bytes to ids.size
+        val usage = ImdbTrailerMediaCache.usage(context)
+        return usage.bytes to usage.items
     }
 
-    private fun clearTrailerMedia(context: Context): Long = if (CapabilityBootstrap.hasCapability("media3")) {
-        ImdbTrailerMediaCache.clear(context)
-    } else {
-        deleteTree(File(context.noBackupFilesDir, ImdbTrailerMediaCache.DIRECTORY))
-    }
+    private fun clearTrailerMedia(context: Context): Long = ImdbTrailerMediaCache.clear(context)
 
     private fun clearImages(context: Context): Long {
         val loader = runCatching { coil3.SingletonImageLoader.get(context) }.getOrNull()

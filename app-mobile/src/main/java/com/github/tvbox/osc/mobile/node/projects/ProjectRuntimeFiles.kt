@@ -2,8 +2,6 @@ package com.github.tvbox.osc.mobile.node.projects
 
 import android.content.Context
 import android.system.Os
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
-import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -30,7 +28,6 @@ internal object ProjectRuntimeFiles {
 
     suspend fun prepare(context: Context): PreparedProjectRuntime = preparation.withLock {
         prepared?.let { return@withLock it }
-        ReleaseIntegrity.requireCapability("node")
         val root = File(context.filesDir, "node_project_runtime").apply { check(mkdirs() || isDirectory) { "无法创建 Node.js 运行目录：$path" } }
         val runner = nativeFile(context, "node_runner")
         val library = nativeFile(context, "node")
@@ -96,9 +93,8 @@ internal object ProjectRuntimeFiles {
     }
 
     private fun nativeFile(context: Context, name: String): File {
-        val path = CapabilityBootstrap.libraryPath(name)
-        val file = if (path != null) File(path) else File(context.applicationInfo.nativeLibraryDir, System.mapLibraryName(name))
-        check(file.isFile) { "Node.js 插件缺少 ${file.name}，请安装支持项目执行的运行时插件（当前 ABI：${android.os.Build.SUPPORTED_ABIS.joinToString()}）。" }
+        val file = File(context.applicationInfo.nativeLibraryDir, System.mapLibraryName(name))
+        check(file.isFile) { "Node.js 运行时缺少 ${file.name}（当前 ABI：${android.os.Build.SUPPORTED_ABIS.joinToString()}）。" }
         return file
     }
 

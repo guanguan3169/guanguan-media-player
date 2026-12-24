@@ -210,21 +210,14 @@ android {
     buildTypes {
         debug {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/debug"
-            // debug 包没有插件拆分：源码里 ext/<id> 目录下的扩展全部加载
-            def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')
-            def excludedExtensions = ['demo', 'zhuiju'] as Set
-            def debugExtensions = (extensionRoot.listFiles()?.findAll { it.isDirectory() && new File(it, 'PluginEntry.kt').isFile() && !excludedExtensions.contains(it.name) }*.name ?: []).sort().join(',')
-            buildConfigField 'String', 'DEBUG_EXTENSIONS', '"' + debugExtensions + '"'
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.14.debug'
+            versionNameSuffix '.personal.15.debug'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
         }
         release {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
-            // 正式包只加载已安装的扩展插件，本体里不留任何扩展名字
-            buildConfigField 'String', 'DEBUG_EXTENSIONS', '""'
             minifyEnabled true
             // The commit hash in META-INF would make every release look like a host change.
             vcsInfo.include = false
