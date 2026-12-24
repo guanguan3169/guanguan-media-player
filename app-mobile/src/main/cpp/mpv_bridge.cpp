@@ -211,15 +211,15 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     auto* holder = new Holder();
     holder->mpv = mpv;
     // 渲染降级链（Java 层检测 current-vo 为空自动重建下一档）：
-    // 0=mediacodec_embed+mediacodec（硬解直通 Surface，绕 GPU/EGL，首选）；
-    // 1=gpu+软解；2=gpu-next+软解（最后兜底）。
-    // abort 无法降级，第一档必须是最可能不 abort 的：personal.9 老三 libmpv
-    // 档0 gpu-next 软解仍 SIGABRT（TLS 已通、HLS 已开、轨道已识别，崩在
-    // vo 初始化/首帧），雷电 EGL/gpu-next 嫌疑最大。此前硬解 abort 是道长
-    // media_kit lib 时期（personal.5），老三 lib 的 mediacodec_embed 未验，
-    // 故改硬解直通打头、gpu-next 垫底。
-    const char* voName = "mediacodec_embed";
-    const char* hwdecName = "mediacodec";
+    // 0=gpu-next+软解（首选）；1=gpu+软解；
+    // 2=mediacodec_embed+mediacodec（硬解直通，最后兜底）。
+    // abort 无法降级，第一档必须是最可能不 abort 的：personal.10 档0
+    // mediacodec_embed 硬解直通在雷电和手机都 SIGABRT，日志停在
+    // [vd] Requesting pixfmt 'mediacodec' from decoder（h264/hevc 均然），
+    // 硬解直通这档本身有问题（wid/Surface 配置嫌疑），不能打头。
+    // gpu-next 软解此前只在雷电 abort 过（personal.9），手机未验，故打头。
+    const char* voName = "gpu-next";
+    const char* hwdecName = "no";
     if (mode == 1) {
         voName = "gpu";
         hwdecName = "no";
@@ -228,15 +228,15 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
     } else if (mode == 2) {
-        voName = "gpu-next";
-        hwdecName = "no";
+        voName = "mediacodec_embed";
+        hwdecName = "mediacodec";
+        a.set_option_string(mpv, "vo", "mediacodec_embed");
+        a.set_option_string(mpv, "hwdec", "mediacodec");
+    } else {
         a.set_option_string(mpv, "vo", "gpu-next");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
-    } else {
-        a.set_option_string(mpv, "vo", "mediacodec_embed");
-        a.set_option_string(mpv, "hwdec", "mediacodec");
     }
     // vo/vd 详细日志：崩溃日志尾巴能看到 vo 初始化到哪一步。
     a.set_option_string(mpv, "msg-level", "all=info,vo=v,vd=v");
