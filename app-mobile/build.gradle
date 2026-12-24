@@ -91,7 +91,7 @@ android {
             minSdk 26
             ndk {
                 // The host APK and its runtime plugins cover both supported ARM ABIs.
-                abiFilters 'arm64-v8a' // 个人版只留 arm64，砍体积（手机/雷电均可用）
+                abiFilters 'arm64-v8a', 'armeabi-v7a' // 个人版双 ABI：雷电模拟器是 32 位 ARM 转译进程，砍 v7a 会闪退
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
@@ -217,7 +217,7 @@ android {
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.3.debug'
+            versionNameSuffix '.personal.4.debug'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
         }
         release {
