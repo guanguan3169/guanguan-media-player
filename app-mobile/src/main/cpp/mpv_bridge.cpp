@@ -238,6 +238,9 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     }
     updateCrashContext(std::string("mpv mode=") + std::to_string(mode) +
                        " vo=" + voName + " hwdec=" + hwdecName + "\n");
+    // libmpv 内置 ffmpeg 无 CA 证书包，https 起播 TLS 校验必失败
+    // （personal.8 实测 certificate verify failed）；个人自用关校验。
+    a.set_option_string(mpv, "tls-verify", "no");
     a.set_option_string(mpv, "ao", "opensles");
     a.set_option_string(mpv, "vid", "auto");
     if (surface) {
