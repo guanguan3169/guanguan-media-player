@@ -54,6 +54,8 @@ public class MpvPlayer extends AbstractPlayer {
     private Surface pendingSurface;
     private int renderMode;
     private long voMissingSince;
+    private volatile boolean everPlayed;
+    private long lastSeenPosition;
     private String dataSource;
     private Map<String, String> headers;
     private volatile boolean released;
@@ -189,6 +191,10 @@ public class MpvPlayer extends AbstractPlayer {
 
     private void createNative() {
         try {
+            // marker 在 create 之前写：初始化阶段崩溃也能被下次启动识别并回退 EXO
+            if (appContext != null) {
+                try { new FileWriter(new File(appContext.getFilesDir(), "mpv-running.marker")).close(); } catch (Throwable ignored) { }
+            }
             MPVLib.create(appContext);
             nativeCreated = true;
             // Surface 附着前启用 gpu/gpu-next（wid=0）会在部分驱动 EGL abort，先 vo=null
@@ -211,9 +217,6 @@ public class MpvPlayer extends AbstractPlayer {
             MPVLib.addObserver(observer);
             MPVLib.observeProperty("dwidth", MPVLib.MPV_FORMAT_INT64);
             MPVLib.observeProperty("dheight", MPVLib.MPV_FORMAT_INT64);
-            if (appContext != null) {
-                try { new FileWriter(new File(appContext.getFilesDir(), "mpv-running.marker")).close(); } catch (Throwable ignored) { }
-            }
             updateCrashContext();
             if (pendingSurface != null) attachSurfaceInternal(pendingSurface);
         } catch (Throwable t) {
@@ -272,6 +275,8 @@ public class MpvPlayer extends AbstractPlayer {
             completed = false;
             errorReported = false;
             voMissingSince = 0;
+            everPlayed = false;
+            lastSeenPosition = 0;
             StringBuilder headerFields = new StringBuilder();
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
@@ -310,8 +315,13 @@ public class MpvPlayer extends AbstractPlayer {
                                 mPlayerEventListener.onInfo(c ? MEDIA_INFO_BUFFERING_START : MEDIA_INFO_BUFFERING_END, 0);
                             }
                         }
-                        // 渲染降级：起播后 current-vo 持续为空超 3 秒，重建下一档
-                        if (prepared && !errorReported && renderMode < 2) {
+                        // 已出画面/进度在走 = 播放正常，永久禁用降级重建（误触发会销毁重建崩溃）
+                        long posNow = getCurrentPosition();
+                        if (videoWidth > 0 && videoHeight > 0) everPlayed = true;
+                        if (posNow > 0 && lastSeenPosition > 0 && posNow != lastSeenPosition) everPlayed = true;
+                        if (posNow > 0) lastSeenPosition = posNow;
+                        // 渲染降级：仅从未出帧时，current-vo 持续为空超 3 秒才重建下一档
+                        if (prepared && !everPlayed && surfaceAttached && !errorReported && renderMode < 2) {
                             String vo = MPVLib.getPropertyString("current-vo");
                             if (vo == null || vo.isEmpty()) {
                                 if (voMissingSince == 0) voMissingSince = System.currentTimeMillis();

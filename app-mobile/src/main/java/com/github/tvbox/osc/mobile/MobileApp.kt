@@ -39,6 +39,15 @@ class MobileApp : App() {
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        // 最早阶段防 MPV 崩溃循环：marker 残留说明上次 MPV 崩溃/被杀，
+        // 先转成 recovery flag，App.initParams 据此回退 EXO（点播+直播）。
+        runCatching {
+            val marker = java.io.File(base.filesDir, "mpv-running.marker")
+            if (marker.exists()) {
+                java.io.File(base.filesDir, "mpv-crash-recovery.flag").createNewFile()
+                marker.delete()
+            }
+        }
         if (RestoreRestartActivity.isRestartProcess(base)) return
         try {
             com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.install(this)

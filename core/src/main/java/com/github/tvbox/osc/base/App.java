@@ -74,8 +74,10 @@ public class App extends MultiDexApplication {
         // 不让默认 MPV 把应用锁死。崩溃日志保留在 files/mpv-crash.log，设置-关于可复制。
         try {
             java.io.File marker = new java.io.File(getFilesDir(), "mpv-running.marker");
-            if (marker.exists()) {
+            java.io.File recovery = new java.io.File(getFilesDir(), "mpv-crash-recovery.flag");
+            if (marker.exists() || recovery.exists()) {
                 marker.delete();
+                recovery.delete();
                 if (Hawk.get(HawkConfig.PLAY_TYPE, 2) == 3) Hawk.put(HawkConfig.PLAY_TYPE, 2);
                 if (Hawk.get(HawkConfig.LIVE_PLAY_TYPE, 2) == 3) Hawk.put(HawkConfig.LIVE_PLAY_TYPE, 2);
             }
