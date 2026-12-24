@@ -210,7 +210,7 @@ public class MpvPlayer extends AbstractPlayer {
             MPVLib.setOptionString("force-window", "no");
             MPVLib.setOptionString("ytdl", "no");
             MPVLib.setOptionString("save-position-on-quit", "no");
-            MPVLib.setOptionString("msg-level", "all=info,vo=v,vd=v");
+            MPVLib.setOptionString("msg-level", "all=info"); // 定版：去掉实验期 vo/vd 详细日志，崩溃尾巴仍保留 info 级
             MPVLib.init();
             initialized = true;
             wasInitialized = true;
@@ -277,19 +277,7 @@ public class MpvPlayer extends AbstractPlayer {
             voMissingSince = 0;
             everPlayed = false;
             lastSeenPosition = 0;
-            StringBuilder headerFields = new StringBuilder();
-            if (headers != null) {
-                for (Map.Entry<String, String> e : headers.entrySet()) {
-                    if (e.getKey() == null || e.getValue() == null) continue;
-                    if ("User-Agent".equalsIgnoreCase(e.getKey())) {
-                        MPVLib.setPropertyString("user-agent", e.getValue());
-                    } else {
-                        if (headerFields.length() > 0) headerFields.append(',');
-                        headerFields.append(e.getKey()).append(": ").append(e.getValue().replace(",", "\\,"));
-                    }
-                }
-            }
-            MPVLib.setPropertyString("http-header-fields", headerFields.toString());
+            applyHeaders();
             MPVLib.setPropertyString("loop-file", looping ? "inf" : "no");
             MPVLib.setPropertyDouble("speed", (double) speed);
             MPVLib.command(new String[]{"loadfile", dataSource, "replace"});
@@ -339,6 +327,23 @@ public class MpvPlayer extends AbstractPlayer {
         pollThread.start();
     }
 
+    private void applyHeaders() {
+        StringBuilder headerFields = new StringBuilder();
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) continue;
+                if ("User-Agent".equalsIgnoreCase(e.getKey())) {
+                    MPVLib.setPropertyString("user-agent", e.getValue());
+                } else {
+                    if (headerFields.length() > 0) headerFields.append(',');
+                    headerFields.append(e.getKey()).append(": ").append(e.getValue().replace(",", "\\,"));
+                }
+            }
+        }
+        MPVLib.setPropertyString("http-header-fields", headerFields.toString());
+    }
+
+    // 降级档位（定版）：0=gpu-next+硬解 1=gpu+软解 2=gpu-next+软解，仅从未出帧时触发
     private void fallbackRenderMode() {
         long pos = getCurrentPosition();
         boolean wasPaused = false;
@@ -356,6 +361,7 @@ public class MpvPlayer extends AbstractPlayer {
             if (mPlayerEventListener != null) mPlayerEventListener.onError();
             return;
         }
+        applyHeaders(); // 降级重建后恢复 headers，否则带鉴权头的源重建后打不开
         MPVLib.setPropertyString("loop-file", looping ? "inf" : "no");
         MPVLib.setPropertyDouble("speed", (double) speed);
         MPVLib.command(new String[]{"loadfile", dataSource, "replace"});
