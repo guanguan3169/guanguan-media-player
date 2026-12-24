@@ -217,7 +217,7 @@ android {
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.9.debug'
+            versionNameSuffix '.personal.10.debug'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
         }
         release {

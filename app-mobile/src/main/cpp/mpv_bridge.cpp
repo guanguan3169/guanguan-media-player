@@ -149,7 +149,7 @@ constexpr int MPV_END_FILE_REASON_ERROR = 4;
 void startLogThread(Holder* holder) {
     MpvApi& a = api();
     if (!a.request_log_messages || !a.wait_event) return;
-    a.request_log_messages(holder->mpv, "info");
+    a.request_log_messages(holder->mpv, "v");
     holder->logThread = std::thread([holder] {
         while (!holder->logStop) {
             auto* ev = static_cast<MpvEvent*>(api().wait_event(holder->mpv, 0.2));
@@ -211,31 +211,35 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     auto* holder = new Holder();
     holder->mpv = mpv;
     // 渲染降级链（Java 层检测 current-vo 为空自动重建下一档）：
-    // 0=gpu-next+软解（首选）；1=gpu+软解；2=mediacodec_embed+mediacodec
-    // （硬解直通 Surface，最后兜底）。
-    // 不默认 mediacodec(-copy)：personal.4 未设 JavaVM 时硬解失败但不崩
-    // （有声无画），personal.5 设 JavaVM 后硬解真启动即 SIGABRT
-    // （雷电转译进程里经 JNI 调 MediaCodec abort），abort 无法捕获恢复，
-    // 只能避开触发路径；软解先保证能播，硬解只作最后兜底。
-    const char* voName = "gpu-next";
-    const char* hwdecName = "no";
+    // 0=mediacodec_embed+mediacodec（硬解直通 Surface，绕 GPU/EGL，首选）；
+    // 1=gpu+软解；2=gpu-next+软解（最后兜底）。
+    // abort 无法降级，第一档必须是最可能不 abort 的：personal.9 老三 libmpv
+    // 档0 gpu-next 软解仍 SIGABRT（TLS 已通、HLS 已开、轨道已识别，崩在
+    // vo 初始化/首帧），雷电 EGL/gpu-next 嫌疑最大。此前硬解 abort 是道长
+    // media_kit lib 时期（personal.5），老三 lib 的 mediacodec_embed 未验，
+    // 故改硬解直通打头、gpu-next 垫底。
+    const char* voName = "mediacodec_embed";
+    const char* hwdecName = "mediacodec";
     if (mode == 1) {
         voName = "gpu";
+        hwdecName = "no";
         a.set_option_string(mpv, "vo", "gpu");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
     } else if (mode == 2) {
-        voName = "mediacodec_embed";
-        hwdecName = "mediacodec";
-        a.set_option_string(mpv, "vo", "mediacodec_embed");
-        a.set_option_string(mpv, "hwdec", "mediacodec");
-    } else {
+        voName = "gpu-next";
+        hwdecName = "no";
         a.set_option_string(mpv, "vo", "gpu-next");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
+    } else {
+        a.set_option_string(mpv, "vo", "mediacodec_embed");
+        a.set_option_string(mpv, "hwdec", "mediacodec");
     }
+    // vo/vd 详细日志：崩溃日志尾巴能看到 vo 初始化到哪一步。
+    a.set_option_string(mpv, "msg-level", "all=info,vo=v,vd=v");
     updateCrashContext(std::string("mpv mode=") + std::to_string(mode) +
                        " vo=" + voName + " hwdec=" + hwdecName + "\n");
     // libmpv 内置 ffmpeg 无 CA 证书包，https 起播 TLS 校验必失败
