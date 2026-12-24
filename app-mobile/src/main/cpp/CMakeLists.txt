@@ -36,4 +36,4 @@ endif()
 
 # MPV 内核 JNI 桥（个人版）：dlopen libmpv.so，32 位无 libmpv 时运行时自动不可用
 add_library(mpv_bridge SHARED mpv_bridge.cpp)
-target_link_libraries(mpv_bridge ${log-lib} dl android)
+target_link_libraries(mpv_bridge ${log-lib} dl android EGL GLESv2)

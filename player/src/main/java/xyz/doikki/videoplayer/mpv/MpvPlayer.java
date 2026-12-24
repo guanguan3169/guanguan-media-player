@@ -188,7 +188,7 @@ public class MpvPlayer extends AbstractPlayer {
                 }
                 // 渲染降级链：起播后 current-vo 持续为空（vo 初始化失败、视频轨被丢）
                 // 超过 3 秒，自动重建下一档渲染模式并恢复进度，不让用户手动切。
-                if (prepared && !errorReported && renderMode < 2) {
+                if (prepared && !errorReported && renderMode < 3) {
                     String vo = nativeGetPropertyString(handle, "current-vo");
                     if (vo == null || vo.isEmpty()) {
                         if (voMissingSince == 0) voMissingSince = System.currentTimeMillis();

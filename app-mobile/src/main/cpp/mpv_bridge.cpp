@@ -16,6 +16,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <vector>
+#include <EGL/egl.h>
+#include <GLES2/gl2.h>
+#include <condition_variable>
 
 namespace {
 
@@ -34,6 +37,12 @@ struct MpvApi {
     char* (*get_property_string)(void*, const char*) = nullptr;
     void (*free_fn)(void*) = nullptr;
     int (*av_jni_set_java_vm)(void*) = nullptr;
+    int (*render_context_create)(void**, void*, void*) = nullptr;
+    void (*render_context_free)(void*) = nullptr;
+    int (*render_context_render)(void*, void*) = nullptr;
+    uint64_t (*render_context_update)(void*) = nullptr;
+    void (*render_context_report_swap)(void*) = nullptr;
+    void (*render_context_set_update_callback)(void*, void (*)(void*), void*) = nullptr;
     bool ok = false;
 };
 
@@ -64,6 +73,12 @@ MpvApi& api() {
         instance.get_property_string = reinterpret_cast<decltype(instance.get_property_string)>(sym("mpv_get_property_string"));
         instance.free_fn = reinterpret_cast<decltype(instance.free_fn)>(sym("mpv_free"));
         instance.av_jni_set_java_vm = reinterpret_cast<decltype(instance.av_jni_set_java_vm)>(sym("av_jni_set_java_vm"));
+        instance.render_context_create = reinterpret_cast<decltype(instance.render_context_create)>(sym("mpv_render_context_create"));
+        instance.render_context_free = reinterpret_cast<decltype(instance.render_context_free)>(sym("mpv_render_context_free"));
+        instance.render_context_render = reinterpret_cast<decltype(instance.render_context_render)>(sym("mpv_render_context_render"));
+        instance.render_context_update = reinterpret_cast<decltype(instance.render_context_update)>(sym("mpv_render_context_update"));
+        instance.render_context_report_swap = reinterpret_cast<decltype(instance.render_context_report_swap)>(sym("mpv_render_context_report_swap"));
+        instance.render_context_set_update_callback = reinterpret_cast<decltype(instance.render_context_set_update_callback)>(sym("mpv_render_context_set_update_callback"));
         // 关键：hwdec=mediacodec(-copy) 与 mediacodec_embed 都要经 JNI 调
         // android.media.MediaCodec，libmpv 里的 FFmpeg 必须先拿到 JavaVM，
         // 否则视频链初始化失败（current-vo=null、有声无画）甚至崩。
@@ -89,6 +104,13 @@ struct Holder {
     std::deque<std::string> logs;
     std::atomic<int> loadError{0};
     std::vector<ANativeWindow*> oldWindows;
+    int mode = 0;
+    // libmpv render API 自渲染（mode 0）
+    std::thread renderThread;
+    std::atomic<bool> renderStop{false};
+    std::atomic<bool> needFrame{false};
+    std::mutex renderMutex;
+    std::condition_variable renderCv;
 };
 
 // 崩溃信号落盘：async-signal-safe 写信号号 + 预格式化上下文
@@ -180,6 +202,119 @@ void startLogThread(Holder* holder) {
     });
 }
 
+
+// ---- libmpv render API 自渲染 ----
+// mpv 内置 vo（gpu-next/mediacodec_embed）在当前对接方式下初始化即 abort
+// （personal.11 日志停在 Initializing GPU context 'android'），改 vo=libmpv，
+// 桥内自建 EGL context 绑 Surface，渲染线程调 render_context_render。
+struct MpvRenderParam { int type; void* data; };
+struct MpvOpenglInitParams { void* (*get_proc_address)(void*, const char*); void* get_proc_address_ctx; };
+struct MpvOpenglFbo { int fbo; int w; int h; int internal_format; };
+constexpr int MPV_RENDER_PARAM_API_TYPE = 1;
+constexpr int MPV_RENDER_PARAM_OPENGL_INIT_PARAMS = 2;
+constexpr int MPV_RENDER_PARAM_OPENGL_FBO = 3;
+constexpr int MPV_RENDER_PARAM_FLIP_Y = 4;
+constexpr uint64_t MPV_RENDER_UPDATE_FRAME = 1;
+
+void* eglProcAddress(void*, const char* name) {
+    return reinterpret_cast<void*>(eglGetProcAddress(name));
+}
+void renderUpdateCallback(void* ctx) {
+    auto* holder = static_cast<Holder*>(ctx);
+    holder->needFrame = true;
+    std::lock_guard<std::mutex> lock(holder->renderMutex);
+    holder->renderCv.notify_all();
+}
+
+void renderThreadMain(Holder* holder) {
+    MpvApi& a = api();
+    ANativeWindow* window = holder->window;
+    if (!window || !a.render_context_create) return;
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return;
+    const EGLint configAttribs[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_NONE};
+    EGLConfig config = nullptr; EGLint numConfigs = 0;
+    if (!eglChooseConfig(display, configAttribs, &config, 1, &numConfigs) || numConfigs < 1) {
+        eglTerminate(display); return;
+    }
+    EGLint visualId = 0;
+    eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visualId);
+    ANativeWindow_setBuffersGeometry(window, 0, 0, visualId);
+    const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs);
+    EGLSurface surface = eglCreateWindowSurface(display, config, window, nullptr);
+    if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE ||
+        !eglMakeCurrent(display, surface, surface, context)) {
+        if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
+        if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
+        eglTerminate(display); return;
+    }
+    MpvOpenglInitParams initParams{eglProcAddress, nullptr};
+    const char* apiType = "opengl";
+    MpvRenderParam createParams[] = {
+        {MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(apiType)},
+        {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &initParams},
+        {0, nullptr}};
+    void* renderCtx = nullptr;
+    if (a.render_context_create(&renderCtx, holder->mpv, createParams) < 0 || !renderCtx) {
+        __android_log_print(ANDROID_LOG_ERROR, "KoreplayMPV", "render_context_create failed");
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglDestroySurface(display, surface);
+        eglDestroyContext(display, context);
+        eglTerminate(display); return;
+    }
+    if (a.render_context_set_update_callback)
+        a.render_context_set_update_callback(renderCtx, renderUpdateCallback, holder);
+    holder->needFrame = true;
+    while (!holder->renderStop) {
+        {
+            std::unique_lock<std::mutex> lock(holder->renderMutex);
+            holder->renderCv.wait_for(lock, std::chrono::milliseconds(100),
+                                      [&] { return holder->needFrame.load() || holder->renderStop.load(); });
+        }
+        if (holder->renderStop) break;
+        if (!holder->needFrame.exchange(false)) continue;
+        uint64_t flags = a.render_context_update ? a.render_context_update(renderCtx) : MPV_RENDER_UPDATE_FRAME;
+        if (!(flags & MPV_RENDER_UPDATE_FRAME)) continue;
+        int w = ANativeWindow_getWidth(window);
+        int h = ANativeWindow_getHeight(window);
+        if (w <= 0 || h <= 0) continue;
+        MpvOpenglFbo fbo{0, w, h, 0};
+        int flipY = 1;
+        MpvRenderParam renderParams[] = {
+            {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
+            {MPV_RENDER_PARAM_FLIP_Y, &flipY},
+            {0, nullptr}};
+        glViewport(0, 0, w, h);
+        a.render_context_render(renderCtx, renderParams);
+        eglSwapBuffers(display, surface);
+        if (a.render_context_report_swap) a.render_context_report_swap(renderCtx);
+    }
+    if (a.render_context_set_update_callback)
+        a.render_context_set_update_callback(renderCtx, nullptr, nullptr);
+    // 先 free render context 再 terminate mpv（destroy 路径保证顺序）
+    a.render_context_free(renderCtx);
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(display, surface);
+    eglDestroyContext(display, context);
+    eglTerminate(display);
+}
+
+void startRenderThread(Holder* holder) {
+    if (holder->mode != 0 || !holder->window) return;
+    holder->renderStop = false;
+    holder->renderThread = std::thread(renderThreadMain, holder);
+}
+void stopRenderThread(Holder* holder) {
+    holder->renderStop = true;
+    { std::lock_guard<std::mutex> lock(holder->renderMutex); holder->renderCv.notify_all(); }
+    if (holder->renderThread.joinable()) holder->renderThread.join();
+}
+
 std::string toStdString(JNIEnv* env, jstring value) {
     if (!value) return {};
     const char* chars = env->GetStringUTFChars(value, nullptr);
@@ -211,31 +346,34 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     auto* holder = new Holder();
     holder->mpv = mpv;
     // 渲染降级链（Java 层检测 current-vo 为空自动重建下一档）：
-    // 0=gpu-next+软解（首选）；1=gpu+软解；
-    // 2=mediacodec_embed+mediacodec（硬解直通，最后兜底）。
-    // abort 无法降级，第一档必须是最可能不 abort 的：personal.10 档0
-    // mediacodec_embed 硬解直通在雷电和手机都 SIGABRT，日志停在
-    // [vd] Requesting pixfmt 'mediacodec' from decoder（h264/hevc 均然），
-    // 硬解直通这档本身有问题（wid/Surface 配置嫌疑），不能打头。
-    // gpu-next 软解此前只在雷电 abort 过（personal.9），手机未验，故打头。
-    const char* voName = "gpu-next";
+    // 0=libmpv render API 自渲染+软解（首选，桥内 EGL 绑 Surface）；
+    // 1=gpu-next+软解；2=gpu+软解；
+    // 3=mediacodec_embed+mediacodec（硬解直通，最后兜底）。
+    // mpv 内置 vo 在当前对接方式下初始化即 abort：gpu-next 停在
+    // Initializing GPU context 'android'（personal.11），mediacodec_embed
+    // 停在 Requesting pixfmt 'mediacodec'（personal.10，雷电手机均然）。
+    holder->mode = mode;
+    const char* voName = "libmpv";
     const char* hwdecName = "no";
     if (mode == 1) {
-        voName = "gpu";
-        hwdecName = "no";
-        a.set_option_string(mpv, "vo", "gpu");
+        voName = "gpu-next";
+        a.set_option_string(mpv, "vo", "gpu-next");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
     } else if (mode == 2) {
+        voName = "gpu";
+        a.set_option_string(mpv, "vo", "gpu");
+        a.set_option_string(mpv, "gpu-api", "opengl");
+        a.set_option_string(mpv, "gpu-context", "android");
+        a.set_option_string(mpv, "hwdec", "no");
+    } else if (mode == 3) {
         voName = "mediacodec_embed";
         hwdecName = "mediacodec";
         a.set_option_string(mpv, "vo", "mediacodec_embed");
         a.set_option_string(mpv, "hwdec", "mediacodec");
     } else {
-        a.set_option_string(mpv, "vo", "gpu-next");
-        a.set_option_string(mpv, "gpu-api", "opengl");
-        a.set_option_string(mpv, "gpu-context", "android");
+        a.set_option_string(mpv, "vo", "libmpv");
         a.set_option_string(mpv, "hwdec", "no");
     }
     // vo/vd 详细日志：崩溃日志尾巴能看到 vo 初始化到哪一步。
@@ -249,7 +387,7 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     a.set_option_string(mpv, "vid", "auto");
     if (surface) {
         holder->window = ANativeWindow_fromSurface(env, surface);
-        if (holder->window) {
+        if (holder->window && mode != 0) {
             std::string wid = std::to_string(reinterpret_cast<int64_t>(holder->window));
             a.set_option_string(mpv, "wid", wid.c_str());
         }
@@ -266,6 +404,7 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
         return 0;
     }
     startLogThread(holder);
+    startRenderThread(holder);
     return reinterpret_cast<jlong>(holder);
 }
 
@@ -273,6 +412,7 @@ JNIEXPORT void JNICALL
 Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeDestroy(JNIEnv*, jobject, jlong handle) {
     auto* holder = reinterpret_cast<Holder*>(handle);
     if (!holder) return;
+    stopRenderThread(holder);
     holder->logStop = true;
     // 先 join 日志线程再销毁 mpv：旧实现 detach 后 terminate_destroy，
     // 线程还在 wait_event(holder->mpv) 上，切内核/退出时 use-after-free 闪退。
@@ -323,6 +463,14 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeSetSurface(JNIEnv* env, jobject,
     auto* holder = reinterpret_cast<Holder*>(handle);
     if (!holder || !holder->mpv) return;
     ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    if (holder->mode == 0) {
+        // 自渲染：停渲染线程（free render ctx + EGL teardown）后换 window 重启
+        stopRenderThread(holder);
+        if (holder->window) holder->oldWindows.push_back(holder->window);
+        holder->window = window;
+        startRenderThread(holder);
+        return;
+    }
     int64_t wid = reinterpret_cast<int64_t>(window);
     api().set_property(holder->mpv, "wid", MPV_FORMAT_INT64, &wid);
     // 旧 window 不立即 release：mpv 异步重配 vo 时可能仍在用，留到 destroy
