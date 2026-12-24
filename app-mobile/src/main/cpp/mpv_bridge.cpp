@@ -91,8 +91,20 @@ struct Holder {
     std::vector<ANativeWindow*> oldWindows;
 };
 
-// 崩溃信号落盘：async-signal-safe 写信号号，诊断报告带出
+// 崩溃信号落盘：async-signal-safe 写信号号 + 预格式化上下文
+// （当前 mode/vo/hwdec + 最近 MPV 日志尾巴），诊断报告带出。
+// 上下文由日志线程/创建路径预先写入静态缓冲，handler 只 write。
 char gCrashPath[512] = {0};
+char gCrashContext[8192] = {0};
+volatile sig_atomic_t gCrashContextLen = 0;
+std::mutex gCrashContextMutex;
+void updateCrashContext(const std::string& text) {
+    std::lock_guard<std::mutex> lock(gCrashContextMutex);
+    size_t n = text.size() < sizeof(gCrashContext) - 1 ? text.size() : sizeof(gCrashContext) - 1;
+    memcpy(gCrashContext, text.data(), n);
+    gCrashContext[n] = 0;
+    gCrashContextLen = static_cast<sig_atomic_t>(n);
+}
 void crashHandler(int sig) {
     if (gCrashPath[0]) {
         int fd = open(gCrashPath, O_WRONLY | O_CREAT | O_APPEND, 0600);
@@ -106,6 +118,10 @@ void crashHandler(int sig) {
             while (t > 0) buf[n++] = tmp[--t];
             buf[n++] = '\n';
             write(fd, buf, n);
+            if (gCrashContextLen > 0) {
+                write(fd, gCrashContext, gCrashContextLen);
+                write(fd, "\n", 1);
+            }
             close(fd);
         }
     }
@@ -149,9 +165,16 @@ void startLogThread(Holder* holder) {
                                    "] " + (msg->text ? msg->text : "");
                 while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
                 __android_log_print(ANDROID_LOG_INFO, "KoreplayMPV", "%s", line.c_str());
-                std::lock_guard<std::mutex> lock(holder->logMutex);
-                holder->logs.push_back(line);
-                while (holder->logs.size() > 80) holder->logs.pop_front();
+                std::string tail;
+                {
+                    std::lock_guard<std::mutex> lock(holder->logMutex);
+                    holder->logs.push_back(line);
+                    while (holder->logs.size() > 80) holder->logs.pop_front();
+                    size_t count = 0;
+                    for (auto it = holder->logs.rbegin(); it != holder->logs.rend() && count < 15; ++it, ++count)
+                        tail = *it + "\n" + tail;
+                }
+                updateCrashContext("mpv log tail:\n" + tail);
             }
         }
     });
@@ -188,22 +211,33 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     auto* holder = new Holder();
     holder->mpv = mpv;
     // 渲染降级链（Java 层检测 current-vo 为空自动重建下一档）：
-    // 0=gpu-next+mediacodec-copy（首选）；1=mediacodec_embed+mediacodec
-    // （硬解直通 Surface，绕开 GPU/EGL）；2=gpu+软解（最后兜底）。
+    // 0=gpu-next+软解（首选）；1=gpu+软解；2=mediacodec_embed+mediacodec
+    // （硬解直通 Surface，最后兜底）。
+    // 不默认 mediacodec(-copy)：personal.4 未设 JavaVM 时硬解失败但不崩
+    // （有声无画），personal.5 设 JavaVM 后硬解真启动即 SIGABRT
+    // （雷电转译进程里经 JNI 调 MediaCodec abort），abort 无法捕获恢复，
+    // 只能避开触发路径；软解先保证能播，硬解只作最后兜底。
+    const char* voName = "gpu-next";
+    const char* hwdecName = "no";
     if (mode == 1) {
-        a.set_option_string(mpv, "vo", "mediacodec_embed");
-        a.set_option_string(mpv, "hwdec", "mediacodec");
-    } else if (mode == 2) {
+        voName = "gpu";
         a.set_option_string(mpv, "vo", "gpu");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
         a.set_option_string(mpv, "hwdec", "no");
+    } else if (mode == 2) {
+        voName = "mediacodec_embed";
+        hwdecName = "mediacodec";
+        a.set_option_string(mpv, "vo", "mediacodec_embed");
+        a.set_option_string(mpv, "hwdec", "mediacodec");
     } else {
         a.set_option_string(mpv, "vo", "gpu-next");
         a.set_option_string(mpv, "gpu-api", "opengl");
         a.set_option_string(mpv, "gpu-context", "android");
-        a.set_option_string(mpv, "hwdec", "mediacodec-copy");
+        a.set_option_string(mpv, "hwdec", "no");
     }
+    updateCrashContext(std::string("mpv mode=") + std::to_string(mode) +
+                       " vo=" + voName + " hwdec=" + hwdecName + "\n");
     a.set_option_string(mpv, "ao", "opensles");
     a.set_option_string(mpv, "vid", "auto");
     if (surface) {
