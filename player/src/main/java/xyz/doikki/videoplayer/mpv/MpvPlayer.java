@@ -52,6 +52,7 @@ public class MpvPlayer extends AbstractPlayer {
     private volatile boolean prepared;
     private volatile boolean completed;
     private volatile boolean buffering;
+    private volatile boolean errorReported;
     private volatile int videoWidth;
     private volatile int videoHeight;
     private Thread pollThread;
@@ -61,6 +62,9 @@ public class MpvPlayer extends AbstractPlayer {
     public MpvPlayer(Context context) {
         appContext = context != null ? context.getApplicationContext() : null;
         installCrashLogger();
+        if (appContext != null && bridgeLoaded) {
+            try { nativeSetCrashLogPath(new File(appContext.getFilesDir(), "mpv-crash.log").getAbsolutePath()); } catch (Throwable ignored) { }
+        }
     }
 
     private static volatile boolean crashLoggerInstalled;
@@ -83,8 +87,9 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public void initPlayer() {
-        if (handle != 0) return;
+        synchronized (lock) { if (handle != 0 || released) return;
         handle = nativeCreate(surface, renderMode);
+        }
         if (handle == 0 && mPlayerEventListener != null) mPlayerEventListener.onError();
     }
 
@@ -102,13 +107,18 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public void prepareAsync() {
-        if (handle == 0) initPlayer();
+        synchronized (lock) { prepareAsyncLocked(); }
+    }
+    private void prepareAsyncLocked() {
+        if (released) return;
+        if (handle == 0) { handle = nativeCreate(surface, renderMode); }
         if (handle == 0 || dataSource == null) {
             if (mPlayerEventListener != null) mPlayerEventListener.onError();
             return;
         }
         prepared = false;
         completed = false;
+        errorReported = false;
         StringBuilder headerFields = new StringBuilder();
         if (headers != null) {
             for (Map.Entry<String, String> e : headers.entrySet()) {
@@ -151,6 +161,11 @@ public class MpvPlayer extends AbstractPlayer {
                         mPlayerEventListener.onInfo(cache ? MEDIA_INFO_BUFFERING_START : MEDIA_INFO_BUFFERING_END, 0);
                     }
                 }
+                int loadErr = nativeGetLoadError(handle);
+                if (loadErr != 0 && !errorReported) {
+                    errorReported = true;
+                    if (mPlayerEventListener != null) mPlayerEventListener.onError();
+                }
                 if (!prepared) {
                     double dur = nativeGetPropertyDouble(handle, "duration");
                     boolean idle = nativeGetPropertyFlag(handle, "core-idle");
@@ -169,7 +184,7 @@ public class MpvPlayer extends AbstractPlayer {
                 }
                 // 渲染降级链：起播后 current-vo 持续为空（vo 初始化失败、视频轨被丢）
                 // 超过 3 秒，自动重建下一档渲染模式并恢复进度，不让用户手动切。
-                if (prepared && renderMode < 2) {
+                if (prepared && !errorReported && renderMode < 2) {
                     String vo = nativeGetPropertyString(handle, "current-vo");
                     if (vo == null || vo.isEmpty()) {
                         if (voMissingSince == 0) voMissingSince = System.currentTimeMillis();
@@ -191,9 +206,9 @@ public class MpvPlayer extends AbstractPlayer {
         pollThread.start();
     }
 
-    @Override public void start() { if (handle != 0) nativeSetPause(handle, false); }
-    @Override public void pause() { if (handle != 0) nativeSetPause(handle, true); }
-    @Override public void stop() { if (handle != 0) nativeStop(handle); }
+    @Override public void start() { synchronized (lock) { if (handle != 0 && !released) nativeSetPause(handle, false); } }
+    @Override public void pause() { synchronized (lock) { if (handle != 0 && !released) nativeSetPause(handle, true); } }
+    @Override public void stop() { synchronized (lock) { if (handle != 0 && !released) nativeStop(handle); } }
 
     @Override
     public void reset() {
@@ -205,11 +220,13 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public boolean isPlaying() {
-        return handle != 0 && prepared && !nativeGetPropertyFlag(handle, "pause")
+        synchronized (lock) {
+        return handle != 0 && !released && prepared && !nativeGetPropertyFlag(handle, "pause")
                 && !nativeGetPropertyFlag(handle, "eof-reached");
+        }
     }
 
-    @Override public void seekTo(long time) { if (handle != 0) nativeSeek(handle, time / 1000.0); }
+    @Override public void seekTo(long time) { synchronized (lock) { if (handle != 0 && !released) nativeSeek(handle, time / 1000.0); } }
 
     @Override
     public void release() {
@@ -222,30 +239,38 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public long getCurrentPosition() {
-        if (handle == 0) return 0;
+        synchronized (lock) {
+        if (handle == 0 || released) return 0;
         double pos = nativeGetPropertyDouble(handle, "time-pos");
         return pos > 0 ? (long) (pos * 1000) : 0;
+        }
     }
 
     @Override
     public long getDuration() {
-        if (handle == 0) return 0;
+        synchronized (lock) {
+        if (handle == 0 || released) return 0;
         double dur = nativeGetPropertyDouble(handle, "duration");
         return dur > 0 ? (long) (dur * 1000) : 0;
+        }
     }
 
     @Override
     public int getBufferedPercentage() {
-        if (handle == 0) return 0;
+        synchronized (lock) {
+        if (handle == 0 || released) return 0;
         double pct = nativeGetPropertyDouble(handle, "cache-buffering-state");
         if (pct < 0) pct = nativeGetPropertyDouble(handle, "percent-pos");
         return (int) Math.max(0, Math.min(100, pct));
+        }
     }
 
     @Override
     public void setSurface(Surface surface) {
+        synchronized (lock) {
         this.surface = surface;
-        if (handle != 0) nativeSetSurface(handle, surface);
+        if (handle != 0 && !released) nativeSetSurface(handle, surface);
+        }
     }
 
     @Override
@@ -255,7 +280,7 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public void setVolume(float v1, float v2) {
-        if (handle != 0) nativeSetOption(handle, "volume", String.valueOf(Math.max(v1, v2) * 100f));
+        synchronized (lock) { if (handle != 0 && !released) nativeSetOption(handle, "volume", String.valueOf(Math.max(v1, v2) * 100f)); }
     }
 
     @Override public void setLooping(boolean isLooping) { this.looping = isLooping; }
@@ -264,7 +289,7 @@ public class MpvPlayer extends AbstractPlayer {
     @Override
     public void setSpeed(float speed) {
         this.speed = speed;
-        if (handle != 0) nativeSetOption(handle, "speed", String.valueOf(speed));
+        synchronized (lock) { if (handle != 0 && !released) nativeSetOption(handle, "speed", String.valueOf(speed)); }
     }
 
     private void fallbackRenderMode() {
@@ -305,6 +330,9 @@ public class MpvPlayer extends AbstractPlayer {
 
     /** 诊断信息：vo/hwdec/尺寸/wid 绑定状态，进诊断报告方便截图反馈 */
     public String describePlayerMeta() {
+        synchronized (lock) { return describePlayerMetaLocked(); }
+    }
+    private String describePlayerMetaLocked() {
         if (handle == 0) return "MPV 未初始化";
         StringBuilder sb = new StringBuilder();
         sb.append("vo=").append(nativeGetPropertyString(handle, "current-vo"));
@@ -345,6 +373,8 @@ public class MpvPlayer extends AbstractPlayer {
     private static native boolean nativeAvailable();
     private native long nativeCreate(Surface surface, int mode);
     private native String nativeGetLogs(long handle);
+    private native int nativeGetLoadError(long handle);
+    private static native void nativeSetCrashLogPath(String path);
     private native String nativeGetPropertyString(long handle, String name);
     private native void nativeDestroy(long handle);
     private native boolean nativeLoad(long handle, String url);

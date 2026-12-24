@@ -12,6 +12,10 @@
 #include <string>
 #include <deque>
 #include <atomic>
+#include <csignal>
+#include <fcntl.h>
+#include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -83,12 +87,48 @@ struct Holder {
     std::atomic<bool> logStop{false};
     std::mutex logMutex;
     std::deque<std::string> logs;
+    std::atomic<int> loadError{0};
+    std::vector<ANativeWindow*> oldWindows;
 };
+
+// 崩溃信号落盘：async-signal-safe 写信号号，诊断报告带出
+char gCrashPath[512] = {0};
+void crashHandler(int sig) {
+    if (gCrashPath[0]) {
+        int fd = open(gCrashPath, O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (fd >= 0) {
+            const char* pre = "native signal ";
+            write(fd, pre, strlen(pre));
+            char buf[16]; int n = 0; int v = sig;
+            if (v == 0) buf[n++] = '0';
+            char tmp[16]; int t = 0;
+            while (v > 0) { tmp[t++] = char('0' + v % 10); v /= 10; }
+            while (t > 0) buf[n++] = tmp[--t];
+            buf[n++] = '\n';
+            write(fd, buf, n);
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+void installCrashHandler() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        struct sigaction sa{}; sa.sa_handler = crashHandler; sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, nullptr);
+        sigaction(SIGABRT, &sa, nullptr);
+        sigaction(SIGBUS, &sa, nullptr);
+    });
+}
 
 // mpv_event / mpv_event_log_message 布局（libmpv client.h）
 struct MpvEvent { int event_id; int error; uint64_t reply_userdata; void* data; };
 struct MpvLogMessage { const char* prefix; const char* level; const char* text; int log_level; };
 constexpr int MPV_EVENT_LOG_MESSAGE = 2;
+constexpr int MPV_EVENT_END_FILE = 7;
+struct MpvEndFile { int reason; int error; int64_t playlist_entry_id; int64_t playlist_insert_id; int playlist_insert_num_entries; };
+constexpr int MPV_END_FILE_REASON_ERROR = 4;
 
 void startLogThread(Holder* holder) {
     MpvApi& a = api();
@@ -98,6 +138,11 @@ void startLogThread(Holder* holder) {
         while (!holder->logStop) {
             auto* ev = static_cast<MpvEvent*>(api().wait_event(holder->mpv, 0.2));
             if (!ev || ev->event_id == 0) continue;
+            if (ev->event_id == MPV_EVENT_END_FILE && ev->data) {
+                auto* ef = static_cast<MpvEndFile*>(ev->data);
+                if (ef->reason == MPV_END_FILE_REASON_ERROR)
+                    holder->loadError = ef->error ? ef->error : -1;
+            }
             if (ev->event_id == MPV_EVENT_LOG_MESSAGE && ev->data) {
                 auto* msg = static_cast<MpvLogMessage*>(ev->data);
                 std::string line = std::string("[") + (msg->prefix ? msg->prefix : "?") +
@@ -193,6 +238,7 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeDestroy(JNIEnv*, jobject, jlong 
     if (holder->logThread.joinable()) holder->logThread.join();
     if (holder->mpv) api().terminate_destroy(holder->mpv);
     if (holder->window) ANativeWindow_release(holder->window);
+    for (auto* w : holder->oldWindows) ANativeWindow_release(w);
     delete holder;
 }
 
@@ -200,6 +246,7 @@ JNIEXPORT jboolean JNICALL
 Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeLoad(JNIEnv* env, jobject, jlong handle, jstring url) {
     auto* holder = reinterpret_cast<Holder*>(handle);
     if (!holder || !holder->mpv) return JNI_FALSE;
+    holder->loadError = 0;
     std::string path = toStdString(env, url);
     const char* cmd[] = {"loadfile", path.c_str(), nullptr};
     return api().command(holder->mpv, cmd) >= 0 ? JNI_TRUE : JNI_FALSE;
@@ -237,7 +284,8 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeSetSurface(JNIEnv* env, jobject,
     ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
     int64_t wid = reinterpret_cast<int64_t>(window);
     api().set_property(holder->mpv, "wid", MPV_FORMAT_INT64, &wid);
-    if (holder->window) ANativeWindow_release(holder->window);
+    // 旧 window 不立即 release：mpv 异步重配 vo 时可能仍在用，留到 destroy
+    if (holder->window) holder->oldWindows.push_back(holder->window);
     holder->window = window;
 }
 
@@ -293,6 +341,21 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeGetLogs(JNIEnv* env, jobject, jl
     std::lock_guard<std::mutex> lock(holder->logMutex);
     for (auto& line : holder->logs) { out += line; out += "\n"; }
     return env->NewStringUTF(out.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeGetLoadError(JNIEnv*, jobject, jlong handle) {
+    auto* holder = reinterpret_cast<Holder*>(handle);
+    return holder ? holder->loadError.load() : 0;
+}
+
+JNIEXPORT void JNICALL
+Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeSetCrashLogPath(JNIEnv* env, jobject, jstring path) {
+    std::string p = toStdString(env, path);
+    if (p.size() < sizeof(gCrashPath)) {
+        memcpy(gCrashPath, p.c_str(), p.size() + 1);
+        installCrashHandler();
+    }
 }
 
 }  // extern "C"
