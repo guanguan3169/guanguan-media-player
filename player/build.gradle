@@ -49,4 +49,6 @@ dependencies {
     }
     media3Api project(':mobile-media3-decoder-ffmpeg')
     api 'xyz.doikki.android.dkplayer:dkplayer-ui:3.3.5'
+    // MPV 内核：dev.jdtech.mpv:libmpv 0.4.1 改名版地 AAR（libplayer/ffmpeg 与 IJK/Media3 同名冲突，见 MpvPlayer 注释）
+    api files('libs/libmpv-0.4.1-koreplay.aar')
 }

@@ -34,6 +34,6 @@ else()
     target_include_directories(mobile_guard PRIVATE "${MOBILE_GUARD_MATERIAL_DIR}")
 endif()
 
-# MPV 内核 JNI 桥（个人版）：dlopen libmpv.so，32 位无 libmpv 时运行时自动不可用
+# MPV 崩溃信号落盘桥（个人版）：MPV 对接走 dev.jdtech.mpv MPVLib，本桥只剩信号处理
 add_library(mpv_bridge SHARED mpv_bridge.cpp)
-target_link_libraries(mpv_bridge ${log-lib} dl android EGL GLESv2)
+target_link_libraries(mpv_bridge ${log-lib})
