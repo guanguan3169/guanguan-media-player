@@ -15,7 +15,7 @@ import java.util.Map;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 
 /**
- * MPV 内核（个人版）：libmpv.so 取自道长 dsplayer-plugin 的 mpv 插件包，
+ * MPV 内核（个人版）：libmpv.so 取自老三影视 MPV 外挂内核包，
  * JNI 桥在 app-mobile 的 mpv_bridge.cpp，运行时 dlopen 加载。
  * 只有 arm64-v8a 有 libmpv，32 位设备上 isAvailable() 为 false。
  */

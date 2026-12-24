@@ -1,5 +1,5 @@
 // MPV JNI 桥（个人版）：dlopen libmpv.so 并调用其 C API。
-// libmpv.so 取自道长 dsplayer-plugin 的 mpv 插件包（仅 arm64-v8a）。
+// libmpv.so 取自老三影视 MPV 外挂内核包 libmpv-full-arm64-v8a.so（FFmpeg n9.1 + mpv master，仅 arm64-v8a）。
 #include <jni.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
