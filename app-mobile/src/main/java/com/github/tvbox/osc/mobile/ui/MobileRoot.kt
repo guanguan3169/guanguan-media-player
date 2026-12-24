@@ -153,7 +153,6 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbNavAction
 import com.github.tvbox.osc.mobile.tmdb.TmdbNavigator
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
-import com.github.tvbox.osc.mobile.ui.tmdb.TmdbConfigScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbDetailScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbDetailViewModel
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbEditMatchSheet
@@ -165,7 +164,6 @@ import com.github.tvbox.osc.mobile.ui.tmdb.rememberPlayerPanelMetadata
 import com.github.tvbox.osc.mobile.ui.tmdb.rememberPreviewIndices
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPlaybackBinding
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSeasonScreen
-import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSourceMatchScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbVodRef
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -227,7 +225,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, Extension, ShortDramaSources, ThemeSetting, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -909,11 +907,11 @@ fun MobileRoot() {
                 page = Page.Tabs
             }
             page == Page.NodeWebview -> closeNodeWebview()
-            page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
+            page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
-                page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.Changelog || page == Page.BackupSync ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -1151,10 +1149,6 @@ fun MobileRoot() {
                                     page = Page.ApiList
                                 },
                                 onAbout = { showAbout = true },
-                                onTmdbConfig = {
-                                    navForward = true
-                                    page = Page.TmdbConfig
-                                },
                                 onExtensionEntry = { entry -> entry.onClick(extensionNavigator) },
                                 onWallpaperSetting = {
                                     navForward = true
@@ -1167,10 +1161,6 @@ fun MobileRoot() {
                                 onThemeSetting = {
                                     navForward = true
                                     page = Page.ThemeSetting
-                                },
-                                onRfwTheme = {
-                                    navForward = true
-                                    page = Page.RfwTheme
                                 },
                                 onNavigationSetting = {
                                     navForward = true
@@ -1187,14 +1177,6 @@ fun MobileRoot() {
                                 onChangelog = {
                                     navForward = true
                                     page = Page.Changelog
-                                },
-                                onCacheManage = {
-                                    navForward = true
-                                    page = Page.CacheManage
-                                },
-                                onLogSettings = {
-                                    navForward = true
-                                    page = Page.LogSettings
                                 },
                             )
 
@@ -1437,26 +1419,6 @@ fun MobileRoot() {
                 )
             }
 
-            Page.TmdbConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
-                TmdbConfigScreen(
-                    onBack = {
-                        navForward = false
-                        page = Page.Tabs
-                    },
-                    onOpenSourceMatch = {
-                        navForward = true
-                        page = Page.TmdbSourceMatch
-                    },
-                )
-            }
-
-            Page.TmdbSourceMatch -> WallpaperBackground(Modifier.fillMaxSize()) {
-                TmdbSourceMatchScreen(onBack = {
-                    navForward = false
-                    page = Page.TmdbConfig
-                })
-            }
-
             Page.Extension -> {
                 val extension = extensionPage?.let { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.page(it) }
                 val close: () -> Unit = {
@@ -1481,17 +1443,6 @@ fun MobileRoot() {
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 com.github.tvbox.osc.mobile.ui.settings.ThemeSettingScreen(onBack = {
-                    navForward = false
-                    page = Page.Tabs
-                })
-            }
-
-            Page.RfwTheme -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                com.github.tvbox.osc.mobile.ui.home.RfwThemeScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
@@ -1529,24 +1480,6 @@ fun MobileRoot() {
                 com.github.tvbox.osc.mobile.ui.settings.EpisodeRuleSettingScreen(onBack = {
                     navForward = false
                     page = Page.PlaybackSetting
-                })
-            }
-
-            Page.CacheManage -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.CacheManageScreen(
-                    onBack = {
-                        navForward = false
-                        page = Page.Tabs
-                    },
-                    // 爬虫包清掉后按接口重新拉一遍，不然首页还是旧的 spider
-                    onSpiderCleared = { activity?.let { homeVm.load(it, force = true) } },
-                )
-            }
-
-            Page.LogSettings -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.LogSettingScreen(onBack = {
-                    navForward = false
-                    page = Page.Tabs
                 })
             }
 
@@ -1762,14 +1695,6 @@ fun MobileRoot() {
             )
         }
 
-        // 悬浮实时日志球：挂在这个根 Box 的最后一个子项，保证盖在任意页面和 TMDB 全屏层之上；
-        // 开关关着时函数内部直接 return，不占用任何测量/绘制开销。
-        com.github.tvbox.osc.mobile.ui.settings.FloatingLogOverlayHost(
-            onOpenFullLog = {
-                navForward = true
-                page = Page.LogSettings
-            },
-        )
     }
 
     // WebView 独立覆盖在页面层，不参与转场

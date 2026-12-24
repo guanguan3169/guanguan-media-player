@@ -9,10 +9,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -71,27 +68,17 @@ fun SettingsScreen(
     onEditApi: () -> Unit,
     onLiveConfig: () -> Unit = {},
     onAbout: () -> Unit,
-    onTmdbConfig: () -> Unit = {},
     onExtensionEntry: (com.github.tvbox.osc.mobile.extension.SettingsEntry) -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
     onShortDramaSources: () -> Unit = {},
     onThemeSetting: () -> Unit = {},
-    onRfwTheme: () -> Unit = {},
     onNavigationSetting: () -> Unit = {},
     onDanmakuStyleSetting: () -> Unit = {},
     onPlaybackSetting: () -> Unit = {},
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
-    onCacheManage: () -> Unit = {},
-    onLogSettings: () -> Unit = {},
     onBackupSync: () -> Unit = {},
 ) {
-    // 首页DIY 的主题文件读取与解析提前在后台做掉，第一次点进去不用现场解析十几套主题
-    val rfwPrewarmContext = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(600)
-        com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.prewarm(rfwPrewarmContext)
-    }
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -102,12 +89,12 @@ fun SettingsScreen(
         .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
     var showDisclaimer by remember { mutableStateOf(false) }
-    val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
+    var showClearCache by remember { mutableStateOf(false) }
+    var clearingCache by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        // 和「存储与缓存」页同一份统计（同样的目录归类、同样的单位换算），两边数字对得上
         cacheSize = runCatching {
-            formatBytes(com.github.tvbox.osc.mobile.cache.CacheCenter.scan(context).total)
+            formatBytes(com.github.tvbox.osc.mobile.cache.CacheCenter.scan(context).clearable)
         }.getOrNull()
     }
 
@@ -167,12 +154,8 @@ fun SettingsScreen(
                 ExtensionRows("内容源", before = true)
                 SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
                 SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
-                SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources)
-                SettingsRow(icon = Icons.Rounded.Movie, iconColor = SettingsTint.Teal, title = "TMDB 配置",
-                    value = if (tmdbConfigured) "已配置" else "未配置",
-                    onClick = onTmdbConfig,
-                    divider = hasTrailing("内容源"),
-                )
+                SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources, divider = hasTrailing("内容源"))
+                // TMDB 匹配功能保留，仅去掉设置入口（personal.19 设置减法）
                 ExtensionRows("内容源", before = false)
             }
 
@@ -191,9 +174,6 @@ fun SettingsScreen(
             SettingsGroup("个性化") {
                 ExtensionRows("个性化", before = true)
                 SettingsRow(icon = Icons.Rounded.Palette, iconColor = SettingsTint.Purple, title = "主题与外观", value = themeSubtitle(themeConfig), onClick = onThemeSetting)
-                SettingsRow(icon = Icons.Rounded.DashboardCustomize, iconColor = SettingsTint.Pink, title = "首页DIY",
-                    onClick = onRfwTheme,
-                )
                 SettingsRow(icon = Icons.Rounded.ViewWeek, iconColor = SettingsTint.Teal, title = "底部导航栏",
                     value = if (themeConfig.navigation.enabled) {
                         "${themeConfig.navigation.layout.label} · ${themeConfig.navigation.material.label}"
@@ -214,11 +194,7 @@ fun SettingsScreen(
                     value = "本地备份 · WebDAV", onClick = onBackupSync)
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Teal, title = "存储与缓存",
                     value = cacheSize ?: "计算中…",
-                    onClick = onCacheManage,
-                )
-                SettingsRow(icon = Icons.Rounded.BugReport, iconColor = SettingsTint.Red, title = "日志与诊断",
-                    value = "崩溃日志 · 问题排查",
-                    onClick = onLogSettings,
+                    onClick = { if (!clearingCache) showClearCache = true },
                     divider = hasTrailing("服务与存储"),
                 )
                 ExtensionRows("服务与存储", before = false)
@@ -276,6 +252,46 @@ fun SettingsScreen(
     if (showDisclaimer) {
         DisclaimerDialog(onDismiss = { showDisclaimer = false })
     }
+
+    if (showClearCache) {
+        AlertDialog(
+            onDismissRequest = { showClearCache = false },
+            title = { Text("清除缓存") },
+            text = { Text("将清除图片、网络请求等缓存（当前 ${cacheSize ?: "计算中…"}），不影响接口配置、历史记录和已保存的网页。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearCache = false
+                    clearingCache = true
+                    scope.launch {
+                        val result = runCatching {
+                            com.github.tvbox.osc.mobile.cache.CacheCenter.clear(
+                                context,
+                                com.github.tvbox.osc.mobile.cache.CacheKind.entries
+                                    .filter { !it.protected }.toSet(),
+                            )
+                        }.getOrNull()
+                        clearingCache = false
+                        if (result == null) {
+                            Toast.makeText(context, "清除失败，请重试", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                if (result.freed > 0) "已清除 ${formatBytes(result.freed)}" else "已经很干净了",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            cacheSize = runCatching {
+                                formatBytes(com.github.tvbox.osc.mobile.cache.CacheCenter.scan(context).clearable)
+                            }.getOrNull()
+                            if (result.reloadHome) onCacheCleared()
+                        }
+                    }
+                }) { Text("清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCache = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 /** 壁纸入口副标题：已启用 · 类型 / 未启用 */
@@ -287,3 +303,11 @@ private fun wallpaperSubtitle(
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 }.getOrDefault("")
+
+/** 缓存大小显示（原在 CacheManageScreen，personal.19 简化后移来） */
+internal fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> String.format(java.util.Locale.US, "%.2f MB", bytes / 1048576.0)
+    else -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1073741824.0)
+}
