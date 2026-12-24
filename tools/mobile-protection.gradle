@@ -222,6 +222,17 @@ if (mobileMaterialBytes.size() == 3) {
     wb.append('static const unsigned char uiEntry[' + entryName.length() + '] = {' + entryMasked.toString() + '};\n')
     wb.append('\n}\n}\n#endif\n')
     new File(mobileGuardMaterialDir, 'guard_wb.h').setText(wb.toString(), 'UTF-8')
+} else {
+    // 个人版/无正式签名构建：生成空的 guard_wb.h 让 debug 包能编译（能力校验在 debug 下放行）
+    def stub = new StringBuilder()
+    stub.append('#ifndef KOREPLAY_GUARD_WB_H\n#define KOREPLAY_GUARD_WB_H\n')
+    stub.append('namespace kp_guard { namespace wb {\n')
+    stub.append('struct Table { unsigned char mask; unsigned char data[256]; };\n')
+    stub.append('static const unsigned char sealed[32] = {};\n')
+    stub.append('static const unsigned char tablesBlob[' + (11 * 16 * 257) + '] = {};\n')
+    stub.append('static const unsigned char uiEntry[1] = {};\n')
+    stub.append('} }\n#endif\n')
+    new File(mobileGuardMaterialDir, 'guard_wb.h').setText(stub.toString(), 'UTF-8')
 }
 
 
