@@ -94,7 +94,7 @@ internal fun ModernSettingsRoot(
             ModernCell("播放顺序", { go(SettingsPage.Repeat) }, icon = Icons.Rounded.Repeat, iconTile = T.Blue, value = session.repeat.label, chevron = true)
             ModernCell("跳过片头片尾", { go(SettingsPage.Skip) }, icon = Icons.Rounded.SkipNext, iconTile = T.Green, value = skipLabel(session), chevron = true)
             ModernCell("长按倍速", { go(SettingsPage.LongPressSpeed) }, icon = Icons.Rounded.Speed, iconTile = T.Pink, value = "${session.longPressSpeed}x", chevron = true)
-            ModernCell("播放内核", { go(SettingsPage.Engine) }, icon = Icons.Rounded.SmartDisplay, iconTile = T.Indigo, value = if (session.engine == 1) "IJK" else "EXO", chevron = true)
+            ModernCell("播放内核", { go(SettingsPage.Engine) }, icon = Icons.Rounded.SmartDisplay, iconTile = T.Indigo, value = when (session.engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" }, chevron = true)
             ModernCell("控件样式", { go(SettingsPage.Style) }, icon = Icons.Rounded.Palette, iconTile = T.Purple, value = if (PlaybackPrefs.cinema) "影院" else "经典", chevron = true, divider = false)
         }
 

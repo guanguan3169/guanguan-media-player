@@ -101,7 +101,7 @@ internal fun PlayerSettingsPanel(
             PanelDivider()
             PanelRow(
                 title = "播放内核",
-                detail = if (session.engine == 1) "IJK" else "EXO",
+                detail = when (session.engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" },
                 icon = Icons.Rounded.SmartDisplay,
             ) { page = SettingsPage.Engine }
             PanelDivider()
@@ -312,7 +312,7 @@ internal fun PlayerSettingsPanel(
         }
 
         SettingsPage.Engine -> PlayerPanel("播放内核", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
-            val engines = listOf(2 to "EXO 播放器", 1 to "IJK 播放器")
+            val engines = listOf(2 to "EXO 播放器", 1 to "IJK 播放器", 3 to "MPV 播放器")
             engines.forEachIndexed { index, (type, label) ->
                 PanelRow(title = label, selected = session.engine == type) {
                     // 换内核会从当前进度重新起播

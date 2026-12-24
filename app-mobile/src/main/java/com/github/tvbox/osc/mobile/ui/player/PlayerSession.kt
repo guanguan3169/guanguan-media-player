@@ -517,8 +517,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
-        val capability = if (engine == 1) "ijk" else "media3"
-        if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
+        val capability = if (engine == 1) "ijk" else if (engine == 3) null else "media3"
+        if (capability != null && !com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
             message = "尚未安装 ${if (engine == 1) "IJK" else "Exo"} 插件，请到设置的插件管理中自行安装。"
             Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
             return
@@ -618,7 +618,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
-        if (!request.preloadCacheKey.isNullOrBlank() && engine != 1 && media3Available) {
+        if (!request.preloadCacheKey.isNullOrBlank() && engine == 2 && media3Available) {
             playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
         }
         videoView.setUrl(request.url, playHeaders)
@@ -1452,7 +1452,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         cacheKey: String?,
         cachedBytes: Long,
     ): Boolean {
-        if (!media3Available || engine == 1) return false
+        if (!media3Available || engine != 2) return false
         val exo = videoView.mediaPlayer.installedExo() ?: return false
         if (playState == VideoView.STATE_IDLE || playState == VideoView.STATE_ERROR || playState == VideoView.STATE_PREPARING) {
             return false
@@ -2076,7 +2076,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         val size = videoView.videoSize
         val videoLabel = tracks(TrackKind.Video).firstOrNull { it.selected }?.label().orEmpty()
         return listOf(
-            "内核" to if (engine == 1) "IJK" else "EXO",
+            "内核" to when (engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" },
             "分辨率" to if (size != null && size.size >= 2) "${size[0]}x${size[1]}" else "未知",
             "视轨" to videoLabel.ifBlank { "默认" },
             "音轨" to (tracks(TrackKind.Audio).size.toString() + " 条"),
@@ -2105,7 +2105,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 pm.getPackageInfo(pkg, 0).let { "${it.versionName} (${it.longVersionCode})" }
             } catch (e: Exception) { "未知" })
             .append('\n')
-        builder.append("【播放内核】").append(if (engine == 1) "IJK" else "EXO")
+        builder.append("【播放内核】").append(when (engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" })
         when {
             media3Available && player is ExoPlayer -> builder
                 .append("，音频解码 ").append(player.describeAudioDecodeMode())
