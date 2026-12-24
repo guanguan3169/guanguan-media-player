@@ -1,6 +1,0 @@
-{
-  global:
-    Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z;
-  local:
-    *;
-};

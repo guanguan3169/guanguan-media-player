@@ -5,7 +5,7 @@ import com.github.tvbox.osc.mobile.ext.webpages.PluginEntry as WebPagesEntry
 
 /**
  * 全内置扩展登记：Node 项目管理器与网页 tab 直接实例化注册，不再反射加载插件包。
- * demo / zhuiju 不登记（入口排除，代码保留）。
+ * demo / zhuiju 已于 personal.16 彻底剔除。
  */
 object MobileExtensions {
     private val failureMap = LinkedHashMap<String, String>()

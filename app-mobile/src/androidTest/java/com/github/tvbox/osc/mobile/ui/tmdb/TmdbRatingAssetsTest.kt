@@ -23,7 +23,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.mobile.R
-import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import java.io.ByteArrayInputStream
@@ -47,7 +46,6 @@ class TmdbRatingAssetsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val mounted = mutableStateOf(true)
-    private val bootstrapAssets = CapabilityBootstrap::class.java.getDeclaredField("assets").apply { isAccessible = true }
 
     @Before fun setUp() {
         compose.activityRule.scenario.onActivity { AutoSize.cancelAdapt(it) }
@@ -226,22 +224,13 @@ class TmdbRatingAssetsTest {
         }
     }
 
+    // 全内置后无插件 assets 挂载层，assets 参数仅保留调用形态，内容直接执行。
     private fun withBootstrapAssets(assets: AssetManager?, block: () -> Unit) {
-        var previous: AssetManager? = null
-        instrumentation.runOnMainSync {
-            previous = bootstrapAssets.get(null) as AssetManager?
-            bootstrapAssets.set(null, assets)
-        }
         try {
             block()
         } finally {
-            try {
-                instrumentation.runOnMainSync { mounted.value = false }
-                compose.waitForIdle()
-            } finally {
-                // Restore even if a failed composition makes waitForIdle throw.
-                instrumentation.runOnMainSync { bootstrapAssets.set(null, previous) }
-            }
+            instrumentation.runOnMainSync { mounted.value = false }
+            compose.waitForIdle()
         }
     }
 }

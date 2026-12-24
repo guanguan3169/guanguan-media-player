@@ -118,85 +118,6 @@ android {
         }
     }
 
-    // 普通构建时清掉脚本留下的预编译 guard，避免和 CMake 产物撞成重复文件
-    def ollvmPrebuiltRequested = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
-    if (!ollvmPrebuiltRequested) {
-        ['arm64-v8a', 'armeabi-v7a'].each { abiName ->
-            new File(projectDir, "src/main/jniLibs/${abiName}/libmobile_guard.so").delete()
-        }
-    }
-
-    // 混淆工具链（可选）：设置 -PmobileOllvmDir 后，mobile_guard 由带混淆 pass 的 clang 单独编译，
-    // CMake 不再构建它；工具链缺失或不可用直接失败，避免静默退回未混淆版本。
-    def ollvmDir = (findProperty('mobileOllvmDir') ?: System.getenv('KOREPLAY_OLLVM_DIR') ?: '').trim()
-    if (ollvmDir) {
-        def compiler = ['clang++', 'clang++.exe'].collect { new File(ollvmDir, "bin/${it}") }.find { it.isFile() }
-        if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
-        // 预编译的 guard 直接放在 src/main/jniLibs/<abi>/ 下（脚本产物），
-        // 普通构建时会在下面清掉，避免和 CMake 产物撞成重复文件
-        def ollvmJniLibs = new File(projectDir, 'src/main/jniLibs')
-        // 只有 jniLibs 里放了预编译 guard 的 ABI 才跳过 CMake 编译
-        def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
-        android.defaultConfig.externalNativeBuild.cmake.arguments +=
-                ['-DKOREPLAY_OLLVM_ABIS=' + ollvmAbis, '-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
-
-        def guardFlags = ['-mllvm', '-passes=mba,bcf,sub']
-        def prebuilt = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
-        def hostTag = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' :
-            (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
-        def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
-                         ['armeabi-v7a', 'armv7a-linux-androideabi26']].collectEntries { abi, triple ->
-            def target = new File(ollvmJniLibs, "${abi}/libmobile_guard.so")
-            [(abi): tasks.register("obfuscateGuard_${abi.replace('-', '_')}", Exec) {
-                description = "使用混淆工具链编译 libmobile_guard.so (${abi})"
-                doFirst {
-                    def ndk = android.ndkDirectory
-                    if (ndk == null) throw new GradleException('定位不到 NDK，无法使用混淆工具链')
-                    def sysroot = new File(ndk, "toolchains/llvm/prebuilt/${hostTag}/sysroot")
-                    def include = new File(projectDir, 'build/generated/mobileguard').absolutePath
-                    def cpp = new File(projectDir, 'src/main/cpp')
-                    target.parentFile.mkdirs()
-                    def obfuscated = new File(target.parentFile, "guard_core_${abi}.o")
-                    def cipher = new File(target.parentFile, "guard_cipher_${abi}.o")
-                    def common = ["--target=${triple}", '-fPIC', '-O2', '-fvisibility=hidden',
-                                  '-std=c++17', '-fno-exceptions', '-fno-rtti',
-                                  "--sysroot=${sysroot}", '-I', include]
-                    exec { commandLine([compiler.absolutePath] + common + guardFlags +
-                            ['-c', new File(cpp, 'mobile_guard.cpp').absolutePath, '-o', obfuscated.absolutePath]) }
-                    exec { commandLine([compiler.absolutePath] + common +
-                            ['-c', new File(cpp, 'guard_cipher.cpp').absolutePath, '-o', cipher.absolutePath]) }
-                    commandLine compiler.absolutePath, "--target=${triple}", "--sysroot=${sysroot}",
-                        '-shared', '-Wl,-soname,libmobile_guard.so',
-                        '-o', target.absolutePath, obfuscated.absolutePath, cipher.absolutePath
-                }
-            }]
-        }
-        if (prebuilt) {
-            logger.lifecycle('mobile_guard 使用预先编好的混淆版本（跳过本地编译）')
-            // 合并任务要每次都跑，否则切换模式后仍会用上次的产物
-            tasks.matching { it.name.startsWith('merge') && it.name.endsWith('NativeLibs') }.configureEach {
-                outputs.upToDateWhen { false }
-            }
-            // 换模式时 build/intermediates 里可能留着上次 CMake 编的 guard，合并时会撞成重复文件
-            tasks.configureEach { task ->
-                if (task.name == 'preBuild') {
-                    task.doFirst {
-                        ollvmAbis.split(',').each { String abiName ->
-                            fileTree(new File(projectDir, 'build/intermediates')).matching {
-                                include "**/obj/${abiName.trim()}/libmobile_guard.so"
-                            }.files.each { it.delete() }
-                        }
-                    }
-                }
-            }
-        } else {
-            tasks.configureEach { task ->
-                if (task.name == 'preBuild') task.dependsOn guardJobs.values()
-            }
-        }
-        logger.lifecycle('mobile_guard 将使用混淆工具链编译：' + ollvmDir)
-    }
-
     // 原生库打进入包时压缩：libnode.so 90MB 不压缩就是 90MB 下载量
     // 移动端不使用 P2P/迅雷点播，剔除对应 so 减小体积
     packaging {
@@ -213,16 +134,18 @@ android {
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.15.debug'
+            versionNameSuffix '.personal.16.debug'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
         }
         release {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
             minifyEnabled true
-            // The commit hash in META-INF would make every release look like a host change.
+            // 个人版全内置：release 构建但保留 .debug 包名与官方版共存，固定钥匙本地重签
+            applicationIdSuffix '.debug'
+            versionNameSuffix '.personal.16'
+            manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
             vcsInfo.include = false
-            // Previously installed UI plugins may still use these resources.
-            shrinkResources false
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
@@ -246,12 +169,8 @@ android {
     }
 }
 
-apply from: rootProject.file('tools/mobile-protection.gradle')
 apply from: rootProject.file('tools/nodeprojects-sdk/export-nodeprojects-sdk.gradle')
 
-android.androidResources.additionalParameters += [
-    '--stable-ids', rootProject.file('tools/plugin-api/resource-ids.txt').absolutePath
-]
 
 // AGP 9 的 Variant API：设置 APK 输出文件名
 androidComponents {
@@ -262,7 +181,7 @@ androidComponents {
         }
         def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
-            if (variant.buildType == 'debug') {
+            if (variant.buildType == 'debug' || variant.buildType == 'release') {
                 output.versionCode.set(debugPackageVersionCode)
             }
             output.outputFileName.set(fileName)

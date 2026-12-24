@@ -312,3 +312,20 @@
 -keep class androidx.media3.exoplayer.** { *; }
 -keep class xyz.doikki.videoplayer.exo.** { *; }
 -keep class com.github.tvbox.osc.player.Exo** { *; }
+
+# ===== personal.16 全内置 release 补充 keep =====
+# MPV jdtech 适配层 JNI 按类名回调
+-keep class dev.jdtech.mpv.** { *; }
+-dontwarn dev.jdtech.mpv.**
+# Python Chaquopy 反射入口
+-keep class com.chaquo.python.** { *; }
+-keep class com.undcover.freedom.pyramid.** { *; }
+-dontwarn com.chaquo.python.**
+# jar 爬虫宿主 API：外部 jar dex 按类名引用
+-keep class com.github.catvod.** { *; }
+# QuickJS 桥
+-keep class com.whl.quickjs.** { *; }
+-keep class com.github.tvbox.quickjs.** { *; }
+# 扩展直注册入口与接口
+-keep class com.github.tvbox.osc.mobile.ext.** { *; }
+-keep class com.github.tvbox.osc.mobile.extension.** { *; }
