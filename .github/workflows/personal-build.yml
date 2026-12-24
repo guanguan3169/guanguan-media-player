@@ -1,5 +1,7 @@
 name: Personal build (guanguan)
 on:
+  push:
+    branches: [guanguan-personal]
   workflow_dispatch:
     inputs:
       version_code:
