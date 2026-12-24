@@ -70,6 +70,8 @@ public class PlayerHelper {
             } catch (Throwable th) {
                 th.printStackTrace();
             }
+        } else if (playerType == 3) {
+            playerFactory = xyz.doikki.videoplayer.mpv.MpvPlayerFactory.create();
         } else if (playerType == 2) {
             com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
@@ -119,6 +121,8 @@ public class PlayerHelper {
             } catch (Throwable th) {
                 th.printStackTrace();
             }
+        } else if (playType == 3) {
+            playerFactory = xyz.doikki.videoplayer.mpv.MpvPlayerFactory.create();
         } else if (playType == 2) {
             com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
@@ -175,6 +179,7 @@ public class PlayerHelper {
             HashMap<Integer, String> playersInfo = new HashMap<>();
             playersInfo.put(1, "IJK播放器");
             playersInfo.put(2, "EXO播放器");
+            playersInfo.put(3, "MPV播放器");
             playersInfo.put(10, "MX播放器");
             playersInfo.put(11, "Reex播放器");
             playersInfo.put(12, "Kodi播放器");
@@ -191,6 +196,7 @@ public class PlayerHelper {
             HashMap<Integer, Boolean> playersExist = new HashMap<>();
             playersExist.put(1, com.github.tvbox.osc.security.ExecutionGuard.available("ijk"));
             playersExist.put(2, com.github.tvbox.osc.security.ExecutionGuard.available("media3"));
+            playersExist.put(3, xyz.doikki.videoplayer.mpv.MpvPlayer.isAvailable());
             playersExist.put(10, MXPlayer.getPackageInfo() != null);
             playersExist.put(11, ReexPlayer.getPackageInfo() != null);
             playersExist.put(12, Kodi.getPackageInfo() != null);

@@ -59,7 +59,7 @@ import com.github.tvbox.osc.util.PlayerHelper
 fun playbackSubtitle(): String = buildList {
     if (PlaybackPrefs.cinema) add("影院界面")
     add(PlayerHelper.getRenderName(PlaybackPrefs.render))
-    add(if (PlaybackPrefs.engine == 1) "IJK" else "EXO")
+    add(when (PlaybackPrefs.engine) { 1 -> "IJK"; 3 -> "MPV"; else -> "EXO" })
     if (PlaybackPrefs.autoPip) add("自动画中画")
     if (PlaybackPrefs.backgroundPlay) add("后台播放")
 }.joinToString(" · ")
@@ -228,7 +228,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 }
             }
             SettingsBlock(title = "点播默认内核", hint = "播放器里临时切换的内核也会记在这里") {
-                SettingsChoices(listOf(2 to "EXO", 1 to "IJK"), engine.value, { engine.set(it) })
+                SettingsChoices(listOf(2 to "EXO", 1 to "IJK", 3 to "MPV"), engine.value, { engine.set(it) })
             }
             if (engine.value == 1) {
                 SettingsBlock(title = "IJK 解码方式", hint = "软解兼容性最好，硬解更省电") {

@@ -1,0 +1,58 @@
+name: Personal build (guanguan)
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'versionCode'
+        type: string
+        default: '160001'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '15859902'
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+      - name: Install Android packages
+        run: >-
+          sdkmanager --sdk_root="$ANDROID_HOME"
+          'platforms;android-37.0' 'build-tools;36.0.0'
+          'ndk;28.2.13676358' 'ndk;29.0.14206865' 'cmake;3.22.1'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Pin Python packaging toolchain
+        run: |
+          python -m pip install --disable-pip-version-check --no-input --no-cache-dir 'pip==26.2' 'setuptools==84.1.0'
+          rm -rf "$GITHUB_WORKSPACE/build/pywheels"
+          python -m pip wheel --no-deps --no-build-isolation --no-cache-dir --wheel-dir "$GITHUB_WORKSPACE/build/pywheels" 'jsonpath==0.82.2'
+      - name: Build universal debug single package
+        run: |
+          chmod +x gradlew
+          ./gradlew ':app-mobile:assembleUniversalDebug' --no-daemon --stacktrace --max-workers=2 \
+            "-PmobileVersionCode=${{ inputs.version_code }}" \
+            "-PpythonExe=$(command -v python3)" \
+            "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
+          find app-mobile/build/outputs -name '*.apk' -ls
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: koreplay-personal-apk
+          path: app-mobile/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 7

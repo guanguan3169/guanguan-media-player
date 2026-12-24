@@ -288,7 +288,7 @@ internal fun PlayerSheets(
         PlayerSheet.Engine -> PlayerPanel(
             title = "播放与解码", anchorTop = sheetAnchorTop, visible = visible, onDismiss = onDismiss,
         ) {
-            PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.forEach { (type, name) ->
+            PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 || it == 3 }.forEach { (type, name) ->
                 PanelRow(name, selected = session.engine == type) { session.updateEngine(type) }
             }
             if (session.engine == 2) {
