@@ -305,7 +305,7 @@ void renderThreadMain(Holder* holder) {
 }
 
 void startRenderThread(Holder* holder) {
-    if (holder->mode != 0 || !holder->window) return;
+    if (holder->mode != 1 || !holder->window) return;
     holder->renderStop = false;
     holder->renderThread = std::thread(renderThreadMain, holder);
 }
@@ -346,35 +346,38 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     auto* holder = new Holder();
     holder->mpv = mpv;
     // 渲染降级链（Java 层检测 current-vo 为空自动重建下一档）：
-    // 0=libmpv render API 自渲染+软解（首选，桥内 EGL 绑 Surface）；
-    // 1=gpu-next+软解；2=gpu+软解；
-    // 3=mediacodec_embed+mediacodec（硬解直通，最后兜底）。
-    // mpv 内置 vo 在当前对接方式下初始化即 abort：gpu-next 停在
-    // Initializing GPU context 'android'（personal.11），mediacodec_embed
-    // 停在 Requesting pixfmt 'mediacodec'（personal.10，雷电手机均然）。
+    // 0=gpu-next+硬解（MarcoMovie 规矩，见下）；1=libmpv render API 自渲染+软解；
+    // 2=gpu+软解；3=mediacodec_embed+mediacodec（最后兜底）。
+    // Marco 的 MPV 正常，其规矩（dev.jdtech.mpv.MPVLib / mpv-android）：
+    // vo 先设 null 初始化（wid=0 时启用 gpu/gpu-next 会在 Mali/Adreno 上
+    // EGL/libplacebo abort），gpu-context=android + opengl-es=yes，
+    // ao=audiotrack,opensles，hwdec=mediacodec,mediacodec-copy；
+    // attachSurface 后再把 vo 属性切到 gpu-next，detach 前先切 vo=null。
+    // 我们此前缺 opengl-es=yes 且 initialize 前直接 vo=gpu-next，日志停在
+    // Initializing GPU context 'android' 即 abort（personal.11）。
     holder->mode = mode;
-    const char* voName = "libmpv";
-    const char* hwdecName = "no";
+    const char* voName = "gpu-next";
+    const char* hwdecName = "mediacodec,mediacodec-copy";
     if (mode == 1) {
-        voName = "gpu-next";
-        a.set_option_string(mpv, "vo", "gpu-next");
-        a.set_option_string(mpv, "gpu-api", "opengl");
-        a.set_option_string(mpv, "gpu-context", "android");
+        voName = "libmpv"; hwdecName = "no";
+        a.set_option_string(mpv, "vo", "libmpv");
         a.set_option_string(mpv, "hwdec", "no");
     } else if (mode == 2) {
-        voName = "gpu";
-        a.set_option_string(mpv, "vo", "gpu");
-        a.set_option_string(mpv, "gpu-api", "opengl");
+        voName = "gpu"; hwdecName = "no";
+        a.set_option_string(mpv, "vo", "null");
         a.set_option_string(mpv, "gpu-context", "android");
+        a.set_option_string(mpv, "opengl-es", "yes");
         a.set_option_string(mpv, "hwdec", "no");
     } else if (mode == 3) {
-        voName = "mediacodec_embed";
-        hwdecName = "mediacodec";
+        voName = "mediacodec_embed"; hwdecName = "mediacodec";
         a.set_option_string(mpv, "vo", "mediacodec_embed");
         a.set_option_string(mpv, "hwdec", "mediacodec");
     } else {
-        a.set_option_string(mpv, "vo", "libmpv");
-        a.set_option_string(mpv, "hwdec", "no");
+        a.set_option_string(mpv, "vo", "null");
+        a.set_option_string(mpv, "gpu-context", "android");
+        a.set_option_string(mpv, "opengl-es", "yes");
+        a.set_option_string(mpv, "hwdec", "mediacodec,mediacodec-copy");
+        a.set_option_string(mpv, "hwdec-codecs", "all");
     }
     // vo/vd 详细日志：崩溃日志尾巴能看到 vo 初始化到哪一步。
     a.set_option_string(mpv, "msg-level", "all=info,vo=v,vd=v");
@@ -383,11 +386,11 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
     // libmpv 内置 ffmpeg 无 CA 证书包，https 起播 TLS 校验必失败
     // （personal.8 实测 certificate verify failed）；个人自用关校验。
     a.set_option_string(mpv, "tls-verify", "no");
-    a.set_option_string(mpv, "ao", "opensles");
+    a.set_option_string(mpv, "ao", "audiotrack,opensles");
     a.set_option_string(mpv, "vid", "auto");
     if (surface) {
         holder->window = ANativeWindow_fromSurface(env, surface);
-        if (holder->window && mode != 0) {
+        if (holder->window && mode == 3) {
             std::string wid = std::to_string(reinterpret_cast<int64_t>(holder->window));
             a.set_option_string(mpv, "wid", wid.c_str());
         }
@@ -402,6 +405,14 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, job
         if (holder->window) ANativeWindow_release(holder->window);
         delete holder;
         return 0;
+    }
+    if ((mode == 0 || mode == 2) && holder->window) {
+        int64_t wid = reinterpret_cast<int64_t>(holder->window);
+        a.set_property(mpv, "wid", MPV_FORMAT_INT64, &wid);
+        std::string size = std::to_string(ANativeWindow_getWidth(holder->window)) + "x" +
+                           std::to_string(ANativeWindow_getHeight(holder->window));
+        a.set_property_string(mpv, "android-surface-size", size.c_str());
+        a.set_property_string(mpv, "vo", mode == 0 ? "gpu-next" : "gpu");
     }
     startLogThread(holder);
     startRenderThread(holder);
@@ -463,7 +474,7 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeSetSurface(JNIEnv* env, jobject,
     auto* holder = reinterpret_cast<Holder*>(handle);
     if (!holder || !holder->mpv) return;
     ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-    if (holder->mode == 0) {
+    if (holder->mode == 1) {
         // 自渲染：停渲染线程（free render ctx + EGL teardown）后换 window 重启
         stopRenderThread(holder);
         if (holder->window) holder->oldWindows.push_back(holder->window);
@@ -471,8 +482,20 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeSetSurface(JNIEnv* env, jobject,
         startRenderThread(holder);
         return;
     }
-    int64_t wid = reinterpret_cast<int64_t>(window);
-    api().set_property(holder->mpv, "wid", MPV_FORMAT_INT64, &wid);
+    if (holder->mode == 0 || holder->mode == 2) {
+        api().set_property_string(holder->mpv, "vo", "null");
+        int64_t wid = reinterpret_cast<int64_t>(window);
+        api().set_property(holder->mpv, "wid", MPV_FORMAT_INT64, &wid);
+        if (window) {
+            std::string size = std::to_string(ANativeWindow_getWidth(window)) + "x" +
+                               std::to_string(ANativeWindow_getHeight(window));
+            api().set_property_string(holder->mpv, "android-surface-size", size.c_str());
+            api().set_property_string(holder->mpv, "vo", holder->mode == 0 ? "gpu-next" : "gpu");
+        }
+    } else {
+        int64_t wid = reinterpret_cast<int64_t>(window);
+        api().set_property(holder->mpv, "wid", MPV_FORMAT_INT64, &wid);
+    }
     // 旧 window 不立即 release：mpv 异步重配 vo 时可能仍在用，留到 destroy
     if (holder->window) holder->oldWindows.push_back(holder->window);
     holder->window = window;
