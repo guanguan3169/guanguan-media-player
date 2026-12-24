@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#include <android/log.h>
 #include <string>
 
 namespace {
@@ -21,6 +23,10 @@ struct MpvApi {
     int (*set_property)(void*, const char*, int, void*) = nullptr;
     int (*get_property)(void*, const char*, int, void*) = nullptr;
     int (*command)(void*, const char**) = nullptr;
+    int (*request_log_messages)(void*, const char*) = nullptr;
+    void* (*wait_event)(void*, double) = nullptr;
+    char* (*get_property_string)(void*, const char*) = nullptr;
+    void (*free_fn)(void*) = nullptr;
     bool ok = false;
 };
 
@@ -44,6 +50,10 @@ MpvApi& api() {
         instance.get_property =
             reinterpret_cast<decltype(instance.get_property)>(sym("mpv_get_property"));
         instance.command = reinterpret_cast<decltype(instance.command)>(sym("mpv_command"));
+        instance.request_log_messages = reinterpret_cast<decltype(instance.request_log_messages)>(sym("mpv_request_log_messages"));
+        instance.wait_event = reinterpret_cast<decltype(instance.wait_event)>(sym("mpv_wait_event"));
+        instance.get_property_string = reinterpret_cast<decltype(instance.get_property_string)>(sym("mpv_get_property_string"));
+        instance.free_fn = reinterpret_cast<decltype(instance.free_fn)>(sym("mpv_free"));
         instance.ok = instance.create && instance.initialize && instance.terminate_destroy &&
                       instance.set_option_string && instance.set_property_string &&
                       instance.set_property && instance.get_property && instance.command;
@@ -59,7 +69,33 @@ constexpr int MPV_FORMAT_DOUBLE = 5;
 struct Holder {
     void* mpv = nullptr;
     ANativeWindow* window = nullptr;
+    std::thread logThread;
+    volatile bool logStop = false;
 };
+
+// mpv_event / mpv_event_log_message 布局（libmpv client.h）
+struct MpvEvent { int event_id; int error; uint64_t reply_userdata; void* data; };
+struct MpvLogMessage { const char* prefix; const char* level; const char* text; int log_level; };
+constexpr int MPV_EVENT_LOG_MESSAGE = 2;
+
+void startLogThread(Holder* holder) {
+    MpvApi& a = api();
+    if (!a.request_log_messages || !a.wait_event) return;
+    a.request_log_messages(holder->mpv, "info");
+    holder->logThread = std::thread([holder] {
+        while (!holder->logStop) {
+            auto* ev = static_cast<MpvEvent*>(api().wait_event(holder->mpv, 0.5));
+            if (!ev || ev->event_id == 0) continue;
+            if (ev->event_id == MPV_EVENT_LOG_MESSAGE && ev->data) {
+                auto* msg = static_cast<MpvLogMessage*>(ev->data);
+                __android_log_print(ANDROID_LOG_INFO, "KoreplayMPV", "[%s] %s",
+                                    msg->prefix ? msg->prefix : "?",
+                                    msg->text ? msg->text : "");
+            }
+        }
+    });
+    holder->logThread.detach();
+}
 
 std::string toStdString(JNIEnv* env, jstring value) {
     if (!value) return {};
@@ -79,15 +115,27 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeAvailable(JNIEnv*, jobject) {
 }
 
 JNIEXPORT jlong JNICALL
-Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv*, jobject) {
+Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv* env, jobject, jobject surface) {
     MpvApi& a = api();
     if (!a.ok) return 0;
     void* mpv = a.create();
     if (!mpv) return 0;
-    a.set_option_string(mpv, "vo", "gpu");
+    auto* holder = new Holder();
+    holder->mpv = mpv;
+    // media_kit 构建的 libmpv 以 gpu-next 为准（vo=gpu 不可靠，会黑屏只有进度）；
+    // hwdec 用 mediacodec-copy，mediacodec 直通在模拟器/部分机型黑屏。
+    a.set_option_string(mpv, "vo", "gpu-next");
+    a.set_option_string(mpv, "gpu-api", "opengl");
     a.set_option_string(mpv, "gpu-context", "android");
     a.set_option_string(mpv, "ao", "opensles");
-    a.set_option_string(mpv, "hwdec", "mediacodec");
+    a.set_option_string(mpv, "hwdec", "mediacodec-copy");
+    if (surface) {
+        holder->window = ANativeWindow_fromSurface(env, surface);
+        if (holder->window) {
+            std::string wid = std::to_string(reinterpret_cast<int64_t>(holder->window));
+            a.set_option_string(mpv, "wid", wid.c_str());
+        }
+    }
     a.set_option_string(mpv, "keep-open", "yes");
     a.set_option_string(mpv, "idle", "yes");
     a.set_option_string(mpv, "config", "no");
@@ -95,10 +143,11 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeCreate(JNIEnv*, jobject) {
     a.set_option_string(mpv, "input-default-bindings", "no");
     if (a.initialize(mpv) < 0) {
         a.terminate_destroy(mpv);
+        if (holder->window) ANativeWindow_release(holder->window);
+        delete holder;
         return 0;
     }
-    auto* holder = new Holder();
-    holder->mpv = mpv;
+    startLogThread(holder);
     return reinterpret_cast<jlong>(holder);
 }
 
@@ -106,6 +155,7 @@ JNIEXPORT void JNICALL
 Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeDestroy(JNIEnv*, jobject, jlong handle) {
     auto* holder = reinterpret_cast<Holder*>(handle);
     if (!holder) return;
+    holder->logStop = true;
     if (holder->mpv) api().terminate_destroy(holder->mpv);
     if (holder->window) ANativeWindow_release(holder->window);
     delete holder;
@@ -186,6 +236,18 @@ Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeGetPropertyFlag(JNIEnv* env, job
     int value = 0;
     if (api().get_property(holder->mpv, n.c_str(), MPV_FORMAT_FLAG, &value) < 0) return JNI_FALSE;
     return value ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_xyz_doikki_videoplayer_mpv_MpvPlayer_nativeGetPropertyString(JNIEnv* env, jobject, jlong handle, jstring name) {
+    auto* holder = reinterpret_cast<Holder*>(handle);
+    if (!holder || !holder->mpv || !api().get_property_string) return nullptr;
+    std::string n = toStdString(env, name);
+    char* value = api().get_property_string(holder->mpv, n.c_str());
+    if (!value) return nullptr;
+    jstring result = env->NewStringUTF(value);
+    if (api().free_fn) api().free_fn(value);
+    return result;
 }
 
 }  // extern "C"

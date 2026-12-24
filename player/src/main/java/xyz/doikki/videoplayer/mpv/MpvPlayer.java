@@ -56,9 +56,8 @@ public class MpvPlayer extends AbstractPlayer {
     @Override
     public void initPlayer() {
         if (handle != 0) return;
-        handle = nativeCreate();
+        handle = nativeCreate(surface);
         if (handle == 0 && mPlayerEventListener != null) mPlayerEventListener.onError();
-        if (surface != null && handle != 0) nativeSetSurface(handle, surface);
     }
 
     @Override
@@ -222,11 +221,25 @@ public class MpvPlayer extends AbstractPlayer {
         if (handle != 0) nativeSetOption(handle, "speed", String.valueOf(speed));
     }
 
+    /** 诊断信息：vo/hwdec/尺寸/wid 绑定状态，进诊断报告方便截图反馈 */
+    public String describePlayerMeta() {
+        if (handle == 0) return "MPV 未初始化";
+        StringBuilder sb = new StringBuilder();
+        sb.append("vo=").append(nativeGetPropertyString(handle, "current-vo"));
+        sb.append(", hwdec=").append(nativeGetPropertyString(handle, "hwdec-current"));
+        sb.append(", codec=").append(nativeGetPropertyString(handle, "video-codec"));
+        sb.append(", size=").append(videoWidth).append('x').append(videoHeight);
+        sb.append(", surface=").append(surface != null && surface.isValid() ? "已绑定" : "未绑定");
+        sb.append(", ao=").append(nativeGetPropertyString(handle, "current-ao"));
+        return sb.toString();
+    }
+
     @Override public float getSpeed() { return speed; }
     @Override public long getTcpSpeed() { return 0; }
 
     private static native boolean nativeAvailable();
-    private native long nativeCreate();
+    private native long nativeCreate(Surface surface);
+    private native String nativeGetPropertyString(long handle, String name);
     private native void nativeDestroy(long handle);
     private native boolean nativeLoad(long handle, String url);
     private native void nativeStop(long handle);

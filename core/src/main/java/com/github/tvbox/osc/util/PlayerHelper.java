@@ -89,6 +89,7 @@ public class PlayerHelper {
                 renderViewFactory = SurfaceRenderViewFactory.create();
                 break;
         }
+        if (playerType == 3) renderViewFactory = SurfaceRenderViewFactory.create();
         if(videoView!=null){
             videoView.setPlayerFactory(playerFactory);
             videoView.setRenderViewFactory(renderViewFactory);
@@ -141,6 +142,7 @@ public class PlayerHelper {
                 renderViewFactory = SurfaceRenderViewFactory.create();
                 break;
         }
+        if (playType == 3) renderViewFactory = SurfaceRenderViewFactory.create();
         videoView.setPlayerFactory(playerFactory);
         videoView.setRenderViewFactory(renderViewFactory);
     }

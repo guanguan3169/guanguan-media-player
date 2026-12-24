@@ -2114,6 +2114,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                     if (it == xyz.doikki.videoplayer.exo.MobileDecodeTrackSelector.SOFTWARE) "软解" else "自动"
                 })
             ijkAvailable && player is IjkMediaPlayer -> builder.append("（IJK）")
+            player is xyz.doikki.videoplayer.mpv.MpvPlayer -> builder.append("，").append(player.describePlayerMeta())
         }
         builder.append('\n')
         builder.append("【影片】").append(title).append('\n')
@@ -2140,7 +2141,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         }
         val diag = when {
             media3Available && player is ExoPlayer -> player.playbackDiagnostics
-            ijkAvailable && player is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())            else -> emptyMap()
+            ijkAvailable && player is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())
+            player is xyz.doikki.videoplayer.mpv.MpvPlayer -> mapOf("播放内核" to player.describePlayerMeta())
+            else -> emptyMap()
         }
         for ((key, value) in diag) builder.append('【').append(key).append('】').append(value).append('\n')
         val events = PlaybackEventLog.dump("")
