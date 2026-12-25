@@ -250,12 +250,13 @@ class ApiConfigViewModel : ViewModel() {
         }
     }
 
-    /** original 为空是新增，否则是编辑那条 */
+    /** original 为空是新增，否则是编辑那条；useThis = 保存后是否切换到这条接口 */
     fun save(
         original: ApiLine?,
         name: String,
         url: String,
         activity: Activity,
+        useThis: Boolean = true,
         onDone: () -> Unit,
     ) {
         val wasActive = original != null && original.url == _activeUrl.value
@@ -272,7 +273,23 @@ class ApiConfigViewModel : ViewModel() {
                 if (index >= 0) list[index] = line else list.add(0, line)
             }
         }
-        if (original == null || wasActive) activate(activity, url, onDone) else onDone()
+        when {
+            useThis -> activate(activity, url, onDone)
+            wasActive -> {
+                // 正在用的这条被取消勾选：切到列表里下一条，没有就清空当前接口
+                val next = readLines().firstOrNull { HistoryHelper.getApiLineUrl(it) != url }
+                if (next == null) {
+                    Hawk.put(HawkConfig.API_URL, "")
+                    NodeJsApiStore.clearActive()
+                    ApiConfig.get().clearNodeSites()
+                    refresh()
+                    onDone()
+                } else {
+                    activate(activity, HistoryHelper.getApiLineUrl(next), onDone)
+                }
+            }
+            else -> onDone()
+        }
     }
 
     /** 切换到某条已保存的接口；force 用于失败后原地重试 */

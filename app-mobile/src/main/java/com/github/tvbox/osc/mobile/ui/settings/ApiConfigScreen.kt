@@ -348,12 +348,13 @@ fun ApiConfigScreen(
     if (showEdit) {
         ApiEditDialog(
             original = editing,
+            isActive = editing?.url == activeUrl,
             onDismiss = { showEdit = false },
-            onConfirm = { name, url ->
+            onConfirm = { name, url, useThis ->
                 val target = editing
                 showEdit = false
                 failedUrl = url
-                vm.save(target, name, url, activity) {
+                vm.save(target, name, url, activity, useThis) {
                     onApplied()
                     Toast.makeText(
                         context,
