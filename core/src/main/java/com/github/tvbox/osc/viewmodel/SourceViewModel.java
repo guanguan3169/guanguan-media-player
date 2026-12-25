@@ -355,7 +355,7 @@ public class SourceViewModel extends ViewModel {
                     try {
                         sortJson = future.get(30, TimeUnit.SECONDS);
                         if (sortJson == null || sortJson.trim().isEmpty() || "{}".equals(sortJson.trim())) {
-                            sortError = "源 homeContent 返回空（api=" + sourceBean.getApi() + "）";
+                            sortError = "源 homeContent 返回空（api=" + com.github.tvbox.osc.util.UrlAuth.mask(sourceBean.getApi()) + "）";
                             sortJson = null;
                         }
                     } catch (TimeoutException e) {
