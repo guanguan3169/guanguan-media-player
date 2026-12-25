@@ -318,8 +318,9 @@ class HomeViewModel : ViewModel() {
     fun reorderCustomSites(orderedKeys: List<String>) {
         if (orderedKeys.isEmpty()) return
         if (!ApiConfig.get().reorderSources(orderedKeys)) return
-        _state.update { it.copy(sites = sitesOf(), canManageSites = true) }
         val snapshotKeys = ApiConfig.get().getSwitchSourceBeanList().map { it.key }
+        // personal.30：必须先保存新顺序再刷新列表。sitesOf() 会套覆盖层，
+        // 旧顺序未更新时先刷新会把刚置顶/拖动的顺序顶回去，且快照也变成旧顺序。
         if (isCustomAggregate()) {
             viewModelScope.launch {
                 customSitePersistMutex.withLock {
@@ -331,6 +332,7 @@ class HomeViewModel : ViewModel() {
         } else {
             saveSiteEditOverlay(order = snapshotKeys)
         }
+        _state.update { it.copy(sites = sitesOf(), canManageSites = true) }
     }
 
     /** 把指定站源置顶到首位。 */
@@ -453,13 +455,30 @@ class HomeViewModel : ViewModel() {
     private fun canManageCustomSites(apiUrl: String = Hawk.get(HawkConfig.API_URL, "")): Boolean =
         ApiConfig.get().getSwitchSourceBeanList().isNotEmpty()
 
-    // ---- 常规接口站源编辑覆盖层：顺序与删除只存本机，不改远程/本地包配置 ----
-    private fun siteEditKey(): String =
+    // ---- 站源编辑覆盖层：顺序与删除只存本机，不改远程/本地包/原文件 ----
+    /**
+     * personal.30 稳定键：扫描/单文件接口地址里带 scan-<文件夹路径md5>/single-<文件路径md5>
+     * 身份段，用「分类+身份段」作键，不受 clan 地址写法变化影响，重新扫描同一文件夹仍套得上；
+     * 常规接口用完整地址。旧版 hashCode 键读时回退迁移。
+     */
+    private fun siteEditKey(): String {
+        val url = Hawk.get(HawkConfig.API_URL, "")
+        val identity = Regex("""(scan|single)-[0-9a-fA-F]{16,}""").find(url)?.value
+        return if (identity != null) {
+            val category = if (identity.startsWith("single-")) "single" else "scan"
+            "siteEditOverlay:v2:$category:$identity"
+        } else {
+            "siteEditOverlay:v2:url:$url"
+        }
+    }
+
+    private fun legacySiteEditKey(): String =
         "siteEditOverlay:" + Hawk.get(HawkConfig.API_URL, "").hashCode().toString()
 
     private fun siteEditOverlay(): Pair<List<String>, Set<String>> {
         return try {
-            val raw = Hawk.get<String>(siteEditKey(), "").orEmpty()
+            var raw = Hawk.get<String>(siteEditKey(), "").orEmpty()
+            if (raw.isBlank()) raw = Hawk.get<String>(legacySiteEditKey(), "").orEmpty()
             if (raw.isBlank()) return emptyList<String>() to emptySet()
             val obj = org.json.JSONObject(raw)
             val orderArr = obj.optJSONArray("order")
