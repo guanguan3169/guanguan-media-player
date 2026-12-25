@@ -101,6 +101,11 @@ import com.github.tvbox.osc.mobile.ui.component.rememberReorderableLazyListState
 import com.github.tvbox.osc.mobile.ui.component.reorderDragHandle
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.github.tvbox.osc.mobile.ui.local.rememberLocalScriptMultiPicker
+import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.HorizontalDivider
@@ -206,6 +211,62 @@ fun ApiConfigScreen(
         }
     }
 
+    var configTab by remember { mutableIntStateOf(0) }
+    var importBusy by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var pendingZip by remember { mutableStateOf<LocalConfigImporter.ImportedPackage?>(null) }
+    val importScope = rememberCoroutineScope()
+    val localImporter = remember(context) { LocalConfigImporter(context) }
+
+    fun saveImported(name: String, api: String, message: String) {
+        vm.save(null, name, api, activity, true) {
+            onApplied()
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+    fun runImport(action: suspend () -> Unit) {
+        if (importBusy) return
+        importBusy = true
+        importError = null
+        importScope.launch {
+            try { action() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { importError = e.message ?: "导入失败，请换个文件重试" }
+            finally { importBusy = false }
+        }
+    }
+    val zipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runImport {
+            val result = localImporter.importZip(uri)
+            if (result.candidates.size == 1) {
+                val cfg = localImporter.validateSelection(result.candidates.single())
+                withContext(Dispatchers.Main) { saveImported(cfg.name, cfg.api, "压缩包接口已导入并切换") }
+            } else {
+                withContext(Dispatchers.Main) { pendingZip = result }
+            }
+        }
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) runImport {
+            val result = localImporter.importScriptTree(uri)
+            withContext(Dispatchers.Main) {
+                saveImported(
+                    result.config.name, result.config.api,
+                    "扫描完成：${result.total} 个文件源已生成接口" +
+                        if (result.skipped > 0) "，跳过 ${result.skipped} 个空文件/php 文件" else "",
+                )
+            }
+        }
+    }
+    val singleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runImport {
+            val result = localImporter.importSingleScript(uri)
+            withContext(Dispatchers.Main) {
+                saveImported(result.config.name, result.config.api, "单文件源已导入并切换")
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         vm.refresh()
         syncLocalScripts(activateIfAvailable = false, reloadIfActive = false, showFeedback = false)
@@ -234,7 +295,57 @@ fun ApiConfigScreen(
             }
         }
 
-        if (lines.isEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.surfaceContainer)
+                .padding(4.dp),
+        ) {
+            listOf("常规接口源", "扫描文件夹", "单文件导入").forEachIndexed { index, label ->
+                val selected = configTab == index
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                        .clickable { configTab = index }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label, fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (configTab == 1 || configTab == 2) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            ) {
+                SettingsIntro(
+                    if (configTab == 1)
+                        "选一个装满 py/js 文件源的文件夹，递归扫描后整体变成一个接口，每个文件是一个站点。"
+                    else
+                        "选单个 py/js 文件源，直接导入成一个站点接口，适合临时测试。",
+                )
+                Spacer(Modifier.height(16.dp))
+                SettingsPrimaryButton(
+                    text = when {
+                        importBusy -> "正在导入…"
+                        configTab == 1 -> "选择文件夹扫描"
+                        else -> "选择单个文件"
+                    },
+                    onClick = {
+                        if (!importBusy) {
+                            if (configTab == 1) scanLauncher.launch(null)
+                            else singleLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else if (lines.isEmpty()) {
             SettingsEmpty(
                 icon = Icons.Outlined.Api,
                 title = "暂无接口配置",
@@ -255,6 +366,12 @@ fun ApiConfigScreen(
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
                 SettingsIntro("点一下切换为当前接口，按住右侧手柄拖动排序，更多操作在 ⋮ 菜单里。")
+                Spacer(Modifier.height(10.dp))
+                SettingsPrimaryButton(
+                    text = if (importBusy) "正在导入…" else "导入压缩包（zip，不用解压）",
+                    onClick = { if (!importBusy) zipLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(12.dp))
                 lines.forEachIndexed { index, line ->
                     val current = line.url == activeUrl
@@ -460,6 +577,58 @@ fun ApiConfigScreen(
                         showScriptStoragePermission = false
                         pendingScriptSyncCallback = null
                     }) { Text("取消") }
+                },
+            )
+        }
+    }
+
+    pendingZip?.let { imported ->
+        BaseThemeOverlay {
+            AlertDialog(
+                onDismissRequest = {
+                    pendingZip = null
+                    importScope.launch(Dispatchers.IO) { runCatching { localImporter.discard(imported.root) } }
+                },
+                containerColor = scheme.surface,
+                title = { Text("选择压缩包里的配置", color = scheme.onSurface) },
+                text = {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        imported.candidates.forEach { cfg ->
+                            TextButton(
+                                onClick = {
+                                    pendingZip = null
+                                    runImport {
+                                        val valid = localImporter.validateSelection(cfg)
+                                        withContext(Dispatchers.Main) {
+                                            saveImported(valid.name, valid.api, "压缩包接口已导入并切换")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(cfg.relativePath) }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = {
+                        pendingZip = null
+                        importScope.launch(Dispatchers.IO) { runCatching { localImporter.discard(imported.root) } }
+                    }) { Text("取消") }
+                },
+            )
+        }
+    }
+
+    importError?.let { message ->
+        BaseThemeOverlay {
+            AlertDialog(
+                onDismissRequest = { importError = null },
+                containerColor = scheme.surface,
+                title = { Text("导入失败", color = scheme.onSurface) },
+                text = { Text(message, color = scheme.onSurfaceVariant) },
+                confirmButton = {
+                    TextButton(onClick = { importError = null }) { Text("知道了") }
                 },
             )
         }

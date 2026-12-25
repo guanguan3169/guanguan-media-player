@@ -13,6 +13,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.UUID
+import java.util.zip.ZipInputStream
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -50,6 +52,8 @@ class LocalConfigImporter(
 
     data class ImportedPackage(val root: File, val candidates: List<Config>)
 
+    data class ScriptImport(val config: Config, val total: Int, val skipped: Int)
+
     class NeedDirectoryException(message: String) : IOException(message)
 
     /** Every selected source is registered so LINK reads and source failures bypass stale caches. */
@@ -86,6 +90,158 @@ class LocalConfigImporter(
             })
         }
     }
+
+
+    /** 压缩包直读：解到应用私有目录，包内相对引用的 jar/py/js 随包一起可用，不用用户先解压。 */
+    suspend fun importZip(uri: Uri): ImportedPackage = importIo { committed ->
+        requireLocalUri(uri)
+        val name = displayName(uri)
+        if (!name.endsWith(".zip", true)) throw IOException("请选择 .zip 压缩包")
+        managedPackage(committed, uri, tree = false, entryName = name, mode = Mode.COPY) { staging, destination ->
+            val budget = Budget()
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("文件提供方无法打开所选压缩包")
+            ZipInputStream(input.buffered()).use { zip ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val entry = zip.nextEntry ?: break
+                    budget.entries++
+                    if (budget.entries > limits.maxEntries) throw IOException("压缩包条目超过 ${limits.maxEntries} 项上限")
+                    val decoded = decodeHashU(entry.name.replace('\\', '/'))
+                    val parts = decoded.split('/').filter { it.isNotEmpty() && it != "." }
+                    if (parts.any { it == ".." }) throw IOException("压缩包包含越界路径：${decoded.take(120)}")
+                    if (parts.isEmpty()) continue
+                    parts.forEach { requireName(it) }
+                    val target = File(staging, parts.joinToString("/"))
+                    if (!target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath())) {
+                        throw IOException("压缩包包含越界路径：${decoded.take(120)}")
+                    }
+                    if (entry.isDirectory || decoded.endsWith("/")) {
+                        makeDirectory(target)
+                    } else {
+                        target.parentFile?.let { makeDirectory(it) }
+                        if (target.exists()) throw IOException("压缩包包含重复文件：$decoded")
+                        if (++budget.files > limits.maxFiles) throw IOException("压缩包文件数量超过 ${limits.maxFiles} 个上限")
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var bytes = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                bytes += count
+                                budget.bytes += count
+                                if (bytes > limits.maxFileBytes) throw IOException("压缩包中的文件超过 ${limits.maxFileBytes / (1024 * 1024)} MB 上限：${target.name}")
+                                if (budget.bytes > limits.maxTotalBytes) throw IOException("压缩包解压后超过 ${limits.maxTotalBytes / (1024 * 1024)} MB 上限")
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            val candidates = findConfigCandidates(staging)
+            if (candidates.isEmpty()) throw IOException("压缩包里没有找到配置 json/txt（需含 sites 站点列表）")
+            ImportedPackage(destination, candidates.map { relative ->
+                config(File(destination, relative), copied = true, root = destination, relative = relative)
+            })
+        }
+    }
+
+    /** 扫描文件夹：递归收集 py/js 文件源，整体生成一个接口配置（每文件一个站点）。 */
+    suspend fun importScriptTree(uri: Uri): ScriptImport = importIo { committed ->
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || !DocumentsContract.isTreeUri(uri)) {
+            throw IOException("请选择要扫描的文件夹")
+        }
+        val rootId = DocumentsContract.getTreeDocumentId(uri)
+        val document = DocumentsContract.buildDocumentUriUsingTree(uri, rootId)
+        if (!isDirectory(document)) throw IOException("所选项目不是可读取的文件夹")
+        val folderName = displayName(document).ifBlank { "扫描文件夹" }
+        managedPackage(committed, uri, tree = true, entryName = GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
+            copyDirectory(document, staging, staging, "", 0, Budget(), mutableSetOf(), mutableListOf())
+            val result = buildScriptConfig(staging, destination, folderName)
+            result
+        }
+    }
+
+    /** 单文件导入：选一个 py/js 文件，直接生成单站接口。 */
+    suspend fun importSingleScript(uri: Uri): ScriptImport = importIo { committed ->
+        requireLocalUri(uri)
+        val name = displayName(uri)
+        requireName(name)
+        val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        if (ext == "php") throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了，请选 py/js 文件")
+        if (ext !in setOf("py", "js")) throw IOException("请选择单个 .py 或 .js 文件源")
+        managedPackage(committed, uri, tree = false, entryName = GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
+            val copied = File(staging, name)
+            copyFile(uri, copied, Budget())
+            if (copied.length() == 0L) throw IOException("所选文件是空的：$name")
+            buildScriptConfig(staging, destination, copied.nameWithoutExtension)
+        }
+    }
+
+    private fun buildScriptConfig(staging: File, destination: File, displayName: String): ScriptImport {
+        val scripts = mutableListOf<String>()
+        var skipped = 0
+        staging.walkTopDown().forEach { file ->
+            if (!file.isFile) return@forEach
+            val relative = file.relativeTo(staging).path.replace(File.separatorChar, '/')
+            if (relative == GENERATED_CONFIG) return@forEach
+            val ext = file.extension.lowercase(java.util.Locale.ROOT)
+            when {
+                ext in setOf("py", "js") && file.length() > 0 -> scripts += relative
+                ext in setOf("py", "js", "php") -> skipped++
+            }
+        }
+        if (scripts.isEmpty()) throw IOException("没有找到可用的 .py/.js 文件源" + if (skipped > 0) "（跳过 $skipped 个空文件/php 文件）" else "")
+        scripts.sort()
+        val sites = JSONArray()
+        scripts.forEach { relative ->
+            val fileName = relative.substringAfterLast('/')
+            sites.put(JSONObject().apply {
+                put("key", "local_" + md5(relative).take(12))
+                put("name", fileName.substringBeforeLast('.'))
+                put("type", 3)
+                put("api", "./$relative")
+                put("searchable", 1)
+                put("quickSearch", 1)
+                put("changeable", 1)
+            })
+        }
+        File(staging, GENERATED_CONFIG).writeText(
+            JSONObject().put("sites", sites).toString(), Charsets.UTF_8,
+        )
+        val cfg = config(File(destination, GENERATED_CONFIG), copied = true, root = destination, relative = GENERATED_CONFIG)
+        return ScriptImport(cfg.copy(name = displayName), scripts.size, skipped)
+    }
+
+    private fun findConfigCandidates(staging: File): List<String> {
+        val found = mutableListOf<Pair<Int, String>>()
+        staging.walkTopDown().forEach { file ->
+            if (!file.isFile) return@forEach
+            val ext = file.extension.lowercase(java.util.Locale.ROOT)
+            if (ext !in setOf("json", "txt", "json5", "conf", "cfg")) return@forEach
+            if (file.length() !in 1..limits.maxConfigBytes) return@forEach
+            val relative = file.relativeTo(staging).path.replace(File.separatorChar, '/')
+            val parsed = runCatching {
+                JSONTokener(file.readText(Charsets.UTF_8).removePrefix("\uFEFF")).nextValue()
+            }.getOrNull()
+            val isConfig = (parsed is JSONObject && (parsed.has("sites") || parsed.has("spider") || parsed.has("lives"))) ||
+                file.name.equals("index.js.md5", true)
+            if (isConfig) found += relative.count { it == '/' } to relative
+        }
+        return found.sortedWith(compareBy({ it.first }, { it.second })).map { it.second }
+    }
+
+    private fun decodeHashU(name: String): String =
+        HASH_U.replace(name) { match ->
+            match.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: match.value
+        }
+
+    private fun md5(value: String): String =
+        MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     /** Validate only the chosen entry: other JSON/TXT files may be data or alternative configurations. */
     suspend fun validateSelection(selected: Config): Config = withContext(Dispatchers.IO) {
@@ -523,6 +679,8 @@ class LocalConfigImporter(
     }
 
     private companion object {
+        const val GENERATED_CONFIG = "koreplay-generated.json"
+        val HASH_U = Regex("#U([0-9a-fA-F]{4})")
         val RESOURCE_FIELDS = setOf("spider", "api", "jar", "ext", "url", "urls", "playurl", "epg", "logo",
             "wallpaper", "danmaku", "script", "file", "path", "uri", "src", "source", "catchup-source")
         val DESCRIPTIVE_FIELDS = setOf("name", "key", "description", "desc", "note", "notes", "remark", "remarks",

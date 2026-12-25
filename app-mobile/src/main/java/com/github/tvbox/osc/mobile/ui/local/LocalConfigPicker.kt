@@ -114,7 +114,17 @@ fun rememberLocalConfigActions(title: String, onPicked: (api: String, name: Stri
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) launchImport {
             retainPermission(uri)
-            accept(importer.importFile(uri, LocalConfigImporter.Mode.COPY))
+            val display = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull().orEmpty()
+            if (display.endsWith(".zip", true)) {
+                val result = importer.importZip(uri)
+                pending = result
+                if (result.candidates.size == 1) accept(importer.validateSelection(result.candidates.single()))
+            } else {
+                accept(importer.importFile(uri, LocalConfigImporter.Mode.COPY))
+            }
         }
     }
     val folders = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->

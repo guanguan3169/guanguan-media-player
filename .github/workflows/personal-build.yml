@@ -7,7 +7,7 @@ on:
       version_code:
         description: 'versionCode'
         type: string
-        default: '160024'
+        default: '160025'
 permissions:
   contents: read
 jobs:
@@ -47,7 +47,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
-            "-PmobileVersionCode=${{ inputs.version_code || '160024' }}" \
+            "-PmobileVersionCode=${{ inputs.version_code || '160025' }}" \
             "-PpythonExe=$(command -v python3)" \
             "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
           find app-mobile/build/outputs -name '*.apk' -ls
