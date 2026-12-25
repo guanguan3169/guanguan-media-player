@@ -20,7 +20,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: microsoft
-          java-version: '21.0.13+9.0.LTS'
+          java-version: '21'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
