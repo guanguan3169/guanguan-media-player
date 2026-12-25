@@ -458,7 +458,10 @@ public class ApiConfig {
                         error = "empty body";
                     } else {
                         result = FindResult(response.body().string(), configKey);
-                        if (apiUrl.startsWith("clan")) {
+                        // 扫描/单文件引用清单里是 file:// 原文件路径，不能改写成本机 http 地址
+                        if (apiUrl.startsWith("clan")
+                                && !apiUrl.contains("koreplay-scan-generated.json")
+                                && !apiUrl.contains("koreplay-single-generated.json")) {
                             result = clanContentFix(clanToAddress(apiUrl), result);
                         }
                         result = fixContentPath(apiUrl, result);

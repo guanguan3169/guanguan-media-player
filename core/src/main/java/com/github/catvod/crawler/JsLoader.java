@@ -20,6 +20,7 @@ import dalvik.system.DexClassLoader;
 
 public class JsLoader {
     private static final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, String> spiderFingerprints = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
     //当前的Js爬虫key
     private volatile String recentKey = "";
@@ -37,6 +38,7 @@ public class JsLoader {
             spider.destroy();
         }
         spiders.clear();
+        spiderFingerprints.clear();
         classes.clear();
         recentKey = "";
     }
@@ -118,9 +120,15 @@ public class JsLoader {
         com.github.tvbox.osc.security.ExecutionGuard.require("quickjs");
         com.whl.quickjs.android.QuickJSLoader.init();
         recentKey = key;
+        // 直读原文件：文件改了就失效缓存重新加载
+        String fingerprint = fileFingerprint(api);
         if (spiders.containsKey(key)){
-            Log.i("JSLoader", "echo-getSpider cached "+key);
-            return spiders.get(key);
+            if (fingerprint.isEmpty() || fingerprint.equals(spiderFingerprints.get(key))) {
+                Log.i("JSLoader", "echo-getSpider cached "+key);
+                return spiders.get(key);
+            }
+            Spider old = spiders.remove(key);
+            if (old != null) old.destroy();
         }
         Class<?> classLoader = null;
         if (!jar.isEmpty()) {
@@ -136,11 +144,23 @@ public class JsLoader {
             sp.siteKey = key;
             sp.init(App.getInstance(), ext);
             spiders.put(key, sp);
+            spiderFingerprints.put(key, fingerprint);
             return sp;
         } catch (Throwable th) {
             LOG.i("echo-getSpider-error "+th.getMessage());
         }
         return new SpiderNull();
+    }
+
+    private String fileFingerprint(String api) {
+        if (api == null || !api.startsWith("file://")) return "";
+        try {
+            String path = java.net.URLDecoder.decode(api.substring("file://".length()), "UTF-8");
+            File file = new File(path);
+            return file.exists() ? file.lastModified() + ":" + file.length() : "missing";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public Object[] proxyInvoke(Map<String, String> params) {

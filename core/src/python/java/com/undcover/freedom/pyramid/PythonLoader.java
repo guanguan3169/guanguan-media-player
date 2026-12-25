@@ -39,6 +39,7 @@ import okhttp3.Response;
 
 public class PythonLoader {
     private final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> spiderFingerprints = new ConcurrentHashMap<>();
     private static PythonLoader sInstance;
     private Application app;
     private final HashMap<String, JSONObject> siteMap;
@@ -55,6 +56,7 @@ public class PythonLoader {
             spider.destroy();
         }
         spiders.clear();
+        spiderFingerprints.clear();
         siteMap.clear();
     }
 
@@ -155,9 +157,15 @@ public class PythonLoader {
 
     public Spider getSpider(String key, String url, String ext) throws Exception {
         if (app == null) throw new Exception("set application first");
+        // 直读原文件：文件改了（mtime/大小变）就失效缓存，重新加载原文件
+        String fingerprint = fileFingerprint(url);
         if (spiders.containsKey(key)) {
-            PyLog.d(key + " :缓存加载成功！");
-            return spiders.get(key);
+            if (fingerprint.isEmpty() || fingerprint.equals(spiderFingerprints.get(key))) {
+                PyLog.d(key + " :缓存加载成功！");
+                return spiders.get(key);
+            }
+            Spider old = spiders.remove(key);
+            if (old != null) old.destroy();
         }
 
         // 使用ExecutorService来管理线程
@@ -181,6 +189,7 @@ public class PythonLoader {
             // 任务成功，缓存并返回
             if (!sp.isLoadSuccess()) return new SpiderNull();
             spiders.put(key, sp);
+            spiderFingerprints.put(key, fingerprint);
             return sp;
         } catch (TimeoutException e) {
             PyLog.e("echo-init方法执行超时");
@@ -195,6 +204,12 @@ public class PythonLoader {
             executor.shutdown();  // 关闭线程池
         }
         return new SpiderNull();
+    }
+
+    private String fileFingerprint(String url) {
+        if (url == null || !url.startsWith("file://")) return "";
+        File file = new File(url.substring("file://".length()));
+        return file.exists() ? file.lastModified() + ":" + file.length() : "missing";
     }
 
     public String localProxyUrl() {

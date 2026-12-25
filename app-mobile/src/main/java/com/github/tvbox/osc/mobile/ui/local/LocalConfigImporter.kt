@@ -206,8 +206,14 @@ class LocalConfigImporter(
     ): ScriptImport {
         val sites = JSONArray()
         scripts.forEach { file ->
-            val api = LocalConfig.toApi(file)
-                ?: throw IOException("源文件不在手机存储目录中，无法直读：${file.name}")
+            if (LocalConfig.toApi(file) == null) throw IOException("源文件不在手机存储目录中，无法直读：${file.name}")
+            // 直读原文件：PY 运行时认 file:// 原始路径直接 loadFromDisk（不下载副本）；
+            // JS 走 file:// 编码路径经本机服务直读（不走 http 缓存）。相对 ./ 路径不解析，禁用。
+            val api = if (file.extension.equals("py", true)) {
+                "file://" + file.absolutePath
+            } else {
+                "file://" + Uri.encode(file.absolutePath, "/")
+            }
             sites.put(JSONObject().apply {
                 put("key", "local_" + md5(file.canonicalPath).take(12))
                 put("name", file.nameWithoutExtension)
