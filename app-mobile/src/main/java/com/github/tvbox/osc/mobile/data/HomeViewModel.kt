@@ -314,24 +314,28 @@ class HomeViewModel : ViewModel() {
         startHomeLoad { loadHome() }
     }
 
-    /** 仅自定义站源：按新顺序原地重排内存站点并串行写盘，不中断当前首页内容。 */
+    /** 站源编辑（经典/现代共用）：按新顺序重排。自定义站源写回记录，常规接口存本地顺序覆盖层，不动远程配置。 */
     fun reorderCustomSites(orderedKeys: List<String>) {
-        if (!canManageCustomSites() || orderedKeys.isEmpty()) return
+        if (orderedKeys.isEmpty()) return
         if (!ApiConfig.get().reorderSources(orderedKeys)) return
         _state.update { it.copy(sites = sitesOf(), canManageSites = true) }
         val snapshotKeys = ApiConfig.get().getSwitchSourceBeanList().map { it.key }
-        viewModelScope.launch {
-            customSitePersistMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    LocalScriptSourceStore.reorderRecordsByKeys(snapshotKeys)
+        if (isCustomAggregate()) {
+            viewModelScope.launch {
+                customSitePersistMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        LocalScriptSourceStore.reorderRecordsByKeys(snapshotKeys)
+                    }
                 }
             }
+        } else {
+            saveSiteEditOverlay(order = snapshotKeys)
         }
     }
 
-    /** 仅自定义站源：把指定站源置顶到首位。 */
+    /** 把指定站源置顶到首位。 */
     fun pinCustomSite(key: String) {
-        if (!canManageCustomSites() || key.isBlank()) return
+        if (key.isBlank()) return
         val current = ApiConfig.get().getSwitchSourceBeanList().map { it.key }
         val index = current.indexOf(key)
         if (index <= 0) return
@@ -346,7 +350,11 @@ class HomeViewModel : ViewModel() {
 
     /** 仅自定义站源：删除指定站源及托管脚本；删掉当前源自动切到相邻源，删空自动切往其他接口。 */
     fun deleteCustomSite(activity: Activity, key: String, onEmptied: () -> Unit = {}) {
-        if (!canManageCustomSites() || key.isBlank()) return
+        if (key.isBlank()) return
+        if (!isCustomAggregate()) {
+            deleteSiteOverlay(key, onEmptied)
+            return
+        }
         val currentSites = _state.value.sites
         val removedIndex = currentSites.indexOfFirst { it.key == key }
         val removedName = currentSites.getOrNull(removedIndex)?.name
@@ -438,8 +446,81 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    private fun canManageCustomSites(apiUrl: String = Hawk.get(HawkConfig.API_URL, "")): Boolean =
+    private fun isCustomAggregate(apiUrl: String = Hawk.get(HawkConfig.API_URL, "")): Boolean =
         LocalScriptSourceStore.isAggregate(apiUrl)
+
+    /** 原版站源编辑放回所有接口：有站源即可搜索/置顶/排序/删除。 */
+    private fun canManageCustomSites(apiUrl: String = Hawk.get(HawkConfig.API_URL, "")): Boolean =
+        ApiConfig.get().getSwitchSourceBeanList().isNotEmpty()
+
+    // ---- 常规接口站源编辑覆盖层：顺序与删除只存本机，不改远程/本地包配置 ----
+    private fun siteEditKey(): String =
+        "siteEditOverlay:" + Hawk.get(HawkConfig.API_URL, "").hashCode().toString()
+
+    private fun siteEditOverlay(): Pair<List<String>, Set<String>> {
+        return try {
+            val raw = Hawk.get<String>(siteEditKey(), "").orEmpty()
+            if (raw.isBlank()) return emptyList<String>() to emptySet()
+            val obj = org.json.JSONObject(raw)
+            val orderArr = obj.optJSONArray("order")
+            val hiddenArr = obj.optJSONArray("hidden")
+            val order = buildList { if (orderArr != null) for (i in 0 until orderArr.length()) add(orderArr.optString(i)) }
+            val hidden = buildSet { if (hiddenArr != null) for (i in 0 until hiddenArr.length()) add(hiddenArr.optString(i)) }
+            order to hidden
+        } catch (_: Exception) {
+            emptyList<String>() to emptySet()
+        }
+    }
+
+    private fun saveSiteEditOverlay(order: List<String>? = null, hidden: Set<String>? = null) {
+        val (oldOrder, oldHidden) = siteEditOverlay()
+        val obj = org.json.JSONObject()
+        obj.put("order", org.json.JSONArray(order ?: oldOrder))
+        obj.put("hidden", org.json.JSONArray((hidden ?: oldHidden).toList()))
+        Hawk.put(siteEditKey(), obj.toString())
+    }
+
+    /** 配置每次加载后把本机顺序/删除覆盖层套回去（幂等）。 */
+    private fun applySiteEditOverlay() {
+        if (isCustomAggregate()) return
+        val (order, hidden) = siteEditOverlay()
+        if (hidden.isNotEmpty()) {
+            val activeKey = ApiConfig.get().homeSourceBean?.key.orEmpty()
+            hidden.forEach { if (it != activeKey) ApiConfig.get().removeSource(it) }
+        }
+        if (order.isNotEmpty()) ApiConfig.get().reorderSources(order)
+    }
+
+    private fun deleteSiteOverlay(key: String, onEmptied: () -> Unit) {
+        val currentSites = _state.value.sites
+        val removedIndex = currentSites.indexOfFirst { it.key == key }
+        val removedName = currentSites.getOrNull(removedIndex)?.name ?: key
+        val wasActive = key == _state.value.sourceKey
+        val fallbackKey = currentSites.getOrNull(removedIndex + 1)?.key
+            ?: currentSites.getOrNull(removedIndex - 1)?.key
+            ?: currentSites.firstOrNull { it.key != key }?.key
+        val (_, hidden) = siteEditOverlay()
+        saveSiteEditOverlay(hidden = hidden + key)
+        ApiConfig.get().removeSource(key)
+        val remaining = sitesOf()
+        if (remaining.isEmpty()) {
+            _state.update {
+                it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = remaining, canManageSites = false)
+            }
+            onEmptied()
+            _actionMessage.value = "已删除「$removedName」"
+            return
+        }
+        _state.update { it.copy(sites = remaining, canManageSites = true) }
+        _actionMessage.value = "已删除「$removedName」"
+        if (wasActive && fallbackKey != null) {
+            val bean = ApiConfig.get().getSource(fallbackKey)
+            if (bean != null) {
+                ApiConfig.get().setSourceBean(bean)
+                startHomeLoad { loadHome() }
+            }
+        }
+    }
 
     /** Refresh a running source list after editing its web configuration.
      * Initial loading and interface activation already own loadHome(); starting
@@ -450,19 +531,19 @@ class HomeViewModel : ViewModel() {
         if (active.isEmpty()) return
         val sites = sitesOf()
         if (loadedApiUrl != active || _state.value.phase == LoadPhase.Loading) {
-            _state.update { it.copy(sites = sites, canManageSites = false) }
+            _state.update { it.copy(sites = sites, canManageSites = sites.isNotEmpty()) }
             return
         }
         val currentKey = _state.value.sourceKey
         val current = ApiConfig.get().getSource(currentKey)
         if (current != null && ApiConfig.isNodeJsSource(current) && loadedApiUrl == active) {
             ApiConfig.get().setSourceBean(current)
-            _state.update { it.copy(sites = sites, canManageSites = false) }
+            _state.update { it.copy(sites = sites, canManageSites = sites.isNotEmpty()) }
             return
         }
         val nodeSite = com.github.tvbox.osc.mobile.node.NodeJsApiStore.preferredSource() ?: return
         ApiConfig.get().setSourceBean(nodeSite)
-        _state.update { it.copy(sites = sites, canManageSites = false) }
+        _state.update { it.copy(sites = sites, canManageSites = sites.isNotEmpty()) }
         startHomeLoad { loadHome() }
     }
 
@@ -1314,6 +1395,7 @@ class HomeViewModel : ViewModel() {
 
     /** 接口里给源配了 hide:1 的不进首页源列表；正在用的那个例外，不然弹窗里选不中当前源 */
     private fun sitesOf(): List<SiteItem> {
+        applySiteEditOverlay()
         val activeKey = ApiConfig.get().homeSourceBean.key
         return ApiConfig.get().getSwitchSourceBeanList()
             .filter { it.hide != 1 || it.key == activeKey }

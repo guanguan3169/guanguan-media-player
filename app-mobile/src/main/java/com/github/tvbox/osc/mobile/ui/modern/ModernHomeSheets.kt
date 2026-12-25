@@ -93,7 +93,7 @@ internal fun ModernSiteSheet(
 
     ModernSheet(
         onDismiss = onDismiss,
-        title = if (manageMode) "管理自定义站源" else "选择站源",
+        title = if (manageMode) "管理站源" else "选择站源",
         subtitle = when {
             manageMode && canDrag -> "按住右侧手柄拖动排序，点图标置顶或删除"
             manageMode -> "筛选中暂不支持拖动，仍可置顶或删除"
