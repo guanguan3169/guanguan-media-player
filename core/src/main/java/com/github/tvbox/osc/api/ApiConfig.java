@@ -399,6 +399,41 @@ public class ApiConfig {
         void error(String error);
     }
 
+
+    /**
+     * 坚果云等 WebDAV 接口链接把账号密码写在 URL 里
+     * （https://user%40qq.com:appPassword@dav.jianguoyun.com/dav/path/config.json），
+     * OkHttp 解析 userinfo 后不会自动发送认证头，必须手动转 Basic Authorization，
+     * 否则坚果云回 401。中文路径由 OkHttp HttpUrl 自动编码。
+     */
+    private okhttp3.Request.Builder configRequestBuilder(String url) {
+        okhttp3.HttpUrl httpUrl = okhttp3.HttpUrl.parse(url);
+        okhttp3.Request.Builder builder = new okhttp3.Request.Builder();
+        if (httpUrl == null) return builder.url(url);
+        builder.url(httpUrl);
+        String user = httpUrl.username();
+        String pass = httpUrl.password();
+        if (!user.isEmpty()) {
+            try { user = URLDecoder.decode(user, "UTF-8"); } catch (Exception ignored) {}
+            try { pass = URLDecoder.decode(pass, "UTF-8"); } catch (Exception ignored) {}
+            builder.header("Authorization", okhttp3.Credentials.basic(user, pass));
+        }
+        if (httpUrl.host().endsWith("jianguoyun.com")) {
+            builder.header("User-Agent", userAgent);
+        }
+        return builder;
+    }
+
+    private String httpErrorText(String url, int code) {
+        if (code == 401 && url.contains("jianguoyun.com")) {
+            return "HTTP 401 坚果云认证失败，请检查链接里的账号和应用密码（不是登录密码）";
+        }
+        if (code == 404 && url.contains("jianguoyun.com")) {
+            return "HTTP 404 坚果云文件不存在，请检查链接路径和文件名";
+        }
+        return "HTTP " + code;
+    }
+
     private void fetchConfigAsync(final String apiUrl, final String requestUrl, final String configKey, final ConfigFetchCallback callback) {
         configLoadExecutor.execute(new Runnable() {
             @Override
@@ -407,14 +442,12 @@ public class ApiConfig {
                 String error = "";
                 okhttp3.Response response = null;
                 try {
-                    okhttp3.Request request = new okhttp3.Request.Builder()
-                            .url(requestUrl)
-                            .build();
+                    okhttp3.Request request = configRequestBuilder(requestUrl).build();
                     okhttp3.OkHttpClient client = OkGoHelper.getDefaultClient();
                     if (client == null) client = com.github.catvod.net.OkHttp.client();
                     response = client.newCall(request).execute();
                     if (!response.isSuccessful()) {
-                        error = "HTTP " + response.code();
+                        error = httpErrorText(requestUrl, response.code());
                         if (com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl)) {
                             error = "本地配置读取失败，请检查原文件和读取授权（" + error + "）";
                         }
@@ -484,8 +517,7 @@ public class ApiConfig {
                     File cacheDir = cache.getParentFile();
                     if (cacheDir != null && !cacheDir.exists()) cacheDir.mkdirs();
                     if (temp.exists()) temp.delete();
-                    okhttp3.Request request = new okhttp3.Request.Builder()
-                            .url(url)
+                    okhttp3.Request request = configRequestBuilder(url)
                             .header("User-Agent", userAgent)
                             .build();
                     okhttp3.OkHttpClient client = OkGoHelper.getDefaultClient();
