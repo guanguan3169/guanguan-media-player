@@ -53,6 +53,7 @@ private data class LocalConfigLinkError(val target: LocalConfigTarget, val messa
 internal fun rememberLegacyLocalConfigPicker(
     onPicked: (api: String, name: String) -> Unit,
     onImportCopy: (LocalConfigTarget) -> Unit,
+    onZipDocument: (Uri) -> Unit = {},
 ): LegacyLocalConfigPicker {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -91,7 +92,10 @@ internal fun rememberLegacyLocalConfigPicker(
     }
 
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) read(LocalConfigTarget.FILE) {
+        if (uri != null && isZipDocument(uri)) {
+            // 压缩包不能关联原文件直读，必须走解包导入，否则 clan 服务只会给 zip 本体
+            onZipDocument(uri)
+        } else if (uri != null) read(LocalConfigTarget.FILE) {
             val config = withContext(Dispatchers.IO) {
                 val path = LocalConfig.fromContentUri(context, uri)
                     ?: throw IOException("读不到这个文件的真实路径，请从手机存储里选择原文件，或改用“导入副本”。")
@@ -113,6 +117,16 @@ internal fun rememberLegacyLocalConfigPicker(
                 accept(selected)
             } else candidates = found
         }
+    }
+
+    fun isZipDocument(uri: Uri): Boolean {
+        val display = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull().orEmpty()
+        if (display.endsWith(".zip", true)) return true
+        val path = runCatching { LocalConfig.fromContentUri(context, uri) }.getOrNull().orEmpty()
+        return path.endsWith(".zip", true)
     }
 
     fun launchPicker(target: LocalConfigTarget) {

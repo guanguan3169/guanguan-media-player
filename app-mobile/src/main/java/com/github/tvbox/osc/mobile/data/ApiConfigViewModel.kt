@@ -34,6 +34,12 @@ sealed interface ApiStatus {
 /** 一条已保存的接口，存储格式同 core：名字 + 制表符 + 地址 */
 data class ApiLine(val name: String, val url: String, val raw: String) {
     val isNode: Boolean get() = NodeJsApiStore.isNodeUrl(url)
+    /** 接口分类：0 常规接口源，1 扫描文件夹，2 单文件导入（生成配置文件名标识，旧生成接口归扫描） */
+    val category: Int get() = when {
+        url.contains("koreplay-single-generated.json") -> 2
+        url.contains("koreplay-scan-generated.json") || url.contains("koreplay-generated.json") -> 1
+        else -> 0
+    }
 }
 
 /** 接口配置列表；node 接口与普通接口共用一份列表 */
@@ -259,6 +265,10 @@ class ApiConfigViewModel : ViewModel() {
         useThis: Boolean = true,
         onDone: () -> Unit,
     ) {
+        if (isZipUrl(url)) {
+            resolveZipAndSave(original, name, url, activity, useThis, onDone)
+            return
+        }
         val wasActive = original != null && original.url == _activeUrl.value
         if (original != null && original.url != url && original.isNode && NodeJsApiStore.isNodeUrl(url)) {
             NodeJsApiStore.setCacheDurationMinutes(url, NodeJsApiStore.cacheDurationMinutes(original.url))
@@ -294,6 +304,10 @@ class ApiConfigViewModel : ViewModel() {
 
     /** 切换到某条已保存的接口；force 用于失败后原地重试 */
     fun apply(line: ApiLine, activity: Activity, force: Boolean = false, onDone: () -> Unit) {
+        if (isZipUrl(line.url)) {
+            resolveZipAndSave(line, line.name, line.url, activity, true, onDone)
+            return
+        }
         if (LocalScriptSourceStore.isAggregate(line.url)) {
             viewModelScope.launch {
                 val result = withContext(Dispatchers.IO) { LocalScriptSourceStore.syncDirectory() }
@@ -332,6 +346,47 @@ class ApiConfigViewModel : ViewModel() {
             return
         }
         activate(activity, line.url, onDone)
+    }
+
+    private fun isZipUrl(url: String): Boolean =
+        url.substringBefore('?').substringBefore('#').trim().endsWith(".zip", true)
+
+    /** 本地压缩包接口：解包读包内配置，把这条接口地址换成包内配置后切换。 */
+    private fun resolveZipAndSave(
+        original: ApiLine?, name: String, url: String, activity: Activity,
+        useThis: Boolean, onDone: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _status.value = ApiStatus.Loading("正在解包压缩包接口...")
+            try {
+                val file = zipLocalFile(url)
+                    ?: throw java.io.IOException("在线压缩包不能直接切换，请先下载到本地，再用添加接口的本地导入选择它")
+                val importer = com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter(activity.applicationContext)
+                val imported = importer.importZipFile(file)
+                val cfg = importer.validateSelection(imported.candidates.first())
+                // 先落盘换地址，再走正常保存/切换（cfg.api 不是 zip，不会再进这里）
+                save(original, name.ifBlank { cfg.name }, cfg.api, activity, useThis, onDone)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _status.value = ApiStatus.Fail(
+                    "压缩包接口加载失败：" + com.github.tvbox.osc.util.UrlAuth.mask(error.message ?: "解包失败"),
+                )
+            }
+        }
+    }
+
+    private fun zipLocalFile(url: String): java.io.File? {
+        val trimmed = url.trim()
+        return when {
+            trimmed.startsWith("clan://localhost/", true) -> {
+                val path = Uri.decode(trimmed.removePrefix("clan://localhost/").substringBefore('?'))
+                java.io.File(android.os.Environment.getExternalStorageDirectory(), path)
+            }
+            trimmed.startsWith("file://", true) -> Uri.parse(trimmed).path?.let { java.io.File(it) }
+            trimmed.startsWith("/") -> java.io.File(trimmed.substringBefore('?'))
+            else -> null
+        }
     }
 
     fun remove(line: ApiLine, activity: Activity, onDone: () -> Unit) {
@@ -436,6 +491,7 @@ class ApiConfigViewModel : ViewModel() {
         ApiConfig.get().clearNodeSites()
         NodeJsApiStore.clearActive()
         deactivateNode()
+        var loadError = ""
         val ok = suspendCancellableCoroutine { cont ->
             ApiConfig.get().loadConfig(true, object : ApiConfig.LoadConfigCallback {
                 override fun success() {
@@ -443,24 +499,30 @@ class ApiConfigViewModel : ViewModel() {
                 }
 
                 override fun error(msg: String) {
+                    loadError = msg
                     if (cont.isActive) cont.resume(false)
                 }
 
                 override fun notice(msg: String) = Unit
             }, activity)
         }
-        if (!ok) return false to "加载失败，检查地址或网络"
+        if (!ok) return false to com.github.tvbox.osc.util.UrlAuth.mask(
+            when {
+                loadError.isBlank() || loadError == "-1" -> "接口地址为空或配置拉取失败"
+                else -> loadError
+            },
+        )
         val spider = ApiConfig.get().spider.orEmpty()
         var jarWarning = ""
         if (spider.isNotEmpty()) {
             val jarReady = suspendCancellableCoroutine { cont ->
                 ApiConfig.get().loadJar(true, spider, object : ApiConfig.LoadConfigCallback {
                     override fun success() { if (cont.isActive) cont.resume(true) }
-                    override fun error(msg: String) { if (cont.isActive) cont.resume(false) }
+                    override fun error(msg: String) { jarWarning = msg; if (cont.isActive) cont.resume(false) }
                     override fun notice(msg: String) { jarWarning = msg }
                 })
             }
-            if (!jarReady) return false to "站源 Jar 加载失败"
+            if (!jarReady) return false to com.github.tvbox.osc.util.UrlAuth.mask("站源 Jar 加载失败" + if (jarWarning.isNotBlank()) "：$jarWarning" else "")
         }
         // 接口自带 lives 时自动登记成直播源
         LiveConfigStore.syncFromApiConfig()

@@ -286,12 +286,21 @@ fun ApiConfigScreen(
     // 横屏/平板：让开挖孔，整页限宽居中
     Column(Modifier.fillMaxSize().adaptivePage()) {
         SettingsTopBar(title = "接口配置", onBack = onBack) {
-            SettingsTopIcon(Icons.Rounded.Refresh, "刷新本地 py/js 站源") { syncLocalScripts() }
-            SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
-            SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
+            if (configTab == 0) {
+                SettingsTopIcon(Icons.Rounded.Refresh, "刷新本地 py/js 站源") { syncLocalScripts() }
+                SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
+                SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
+            }
+            // 加号统一入口：常规弹添加框，扫描/单文件直接去设备目录选，不弹窗
             SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
-                editing = null
-                showEdit = true
+                when (configTab) {
+                    1 -> if (!importBusy) scanLauncher.launch(null)
+                    2 -> if (!importBusy) singleLauncher.launch(arrayOf("*/*"))
+                    else -> {
+                        editing = null
+                        showEdit = true
+                    }
+                }
             }
         }
 
@@ -319,38 +328,21 @@ fun ApiConfigScreen(
             }
         }
 
-        if (configTab == 1 || configTab == 2) {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            ) {
-                SettingsIntro(
-                    if (configTab == 1)
-                        "选一个装满 py/js 文件源的文件夹，递归扫描后整体变成一个接口，每个文件是一个站点。"
-                    else
-                        "选单个 py/js 文件源，直接导入成一个站点接口，适合临时测试。",
-                )
-                Spacer(Modifier.height(16.dp))
-                SettingsPrimaryButton(
-                    text = when {
-                        importBusy -> "正在导入…"
-                        configTab == 1 -> "选择文件夹扫描"
-                        else -> "选择单个文件"
-                    },
-                    onClick = {
-                        if (!importBusy) {
-                            if (configTab == 1) scanLauncher.launch(null)
-                            else singleLauncher.launch(arrayOf("*/*"))
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        } else if (lines.isEmpty()) {
+        val tabLines = lines.filter { it.category == configTab }
+        if (tabLines.isEmpty()) {
             SettingsEmpty(
                 icon = Icons.Outlined.Api,
-                title = "暂无接口配置",
-                detail = "支持 T4 接口链接、Node.js 接口和本地 py/js 站源",
-                action = "添加接口",
+                title = when (configTab) {
+                    1 -> "暂无扫描接口"
+                    2 -> "暂无单文件接口"
+                    else -> "暂无接口配置"
+                },
+                detail = when (configTab) {
+                    1 -> "点右上角 + 选一个装满 py/js 文件源的文件夹，递归扫描后整体变成一个接口"
+                    2 -> "点右上角 + 选单个 py/js 文件源，直接导入成一个站点接口"
+                    else -> "支持 T4 接口链接、Node.js 接口和本地 py/js 站源"
+                },
+                action = if (configTab == 0) "添加接口" else null,
                 onAction = {
                     editing = null
                     showEdit = true
@@ -365,9 +357,15 @@ fun ApiConfigScreen(
                     .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
-                SettingsIntro("点一下切换为当前接口，按住右侧手柄拖动排序，更多操作在 ⋮ 菜单里。")
+                SettingsIntro(
+                    when (configTab) {
+                        1 -> "扫描文件夹生成的接口都在这里。点一下切换，右上角 + 选文件夹扫描新增。"
+                        2 -> "单文件导入的接口都在这里。点一下切换，右上角 + 选单个 py/js 文件新增。"
+                        else -> "点一下切换为当前接口，按住右侧手柄拖动排序，更多操作在 ⋮ 菜单里。"
+                    },
+                )
                 Spacer(Modifier.height(12.dp))
-                lines.forEachIndexed { index, line ->
+                tabLines.forEachIndexed { index, line ->
                     val current = line.url == activeUrl
                     ApiConfigCard(
                         line = line,
@@ -437,10 +435,12 @@ fun ApiConfigScreen(
                                                 } else {
                                                     0
                                                 }
-                                                val target = (index + steps).coerceIn(0, lines.lastIndex)
+                                                val target = (index + steps).coerceIn(0, tabLines.lastIndex)
                                                 draggingIndex = -1
                                                 dragDelta = 0f
-                                                vm.move(index, target)
+                                                val fromGlobal = lines.indexOf(tabLines[index])
+                                                val toGlobal = lines.indexOf(tabLines[target])
+                                                if (fromGlobal >= 0 && toGlobal >= 0) vm.move(fromGlobal, toGlobal)
                                             },
                                             onDragCancel = {
                                                 draggingIndex = -1

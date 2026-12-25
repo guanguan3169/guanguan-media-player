@@ -149,6 +149,12 @@ class LocalConfigImporter(
         }
     }
 
+    /** 已保存的本地压缩包接口（clan/本地路径指向 .zip）切换时解包直读。 */
+    suspend fun importZipFile(file: File): ImportedPackage {
+        if (!file.isFile || !file.canRead()) throw IOException("压缩包文件不存在或无法读取：${file.name}")
+        return importZip(Uri.fromFile(file))
+    }
+
     /** 扫描文件夹：递归收集 py/js 文件源，整体生成一个接口配置（每文件一个站点）。 */
     suspend fun importScriptTree(uri: Uri): ScriptImport = importIo { committed ->
         if (uri.scheme != ContentResolver.SCHEME_CONTENT || !DocumentsContract.isTreeUri(uri)) {
@@ -158,9 +164,9 @@ class LocalConfigImporter(
         val document = DocumentsContract.buildDocumentUriUsingTree(uri, rootId)
         if (!isDirectory(document)) throw IOException("所选项目不是可读取的文件夹")
         val folderName = displayName(document).ifBlank { "扫描文件夹" }
-        managedPackage(committed, uri, tree = true, entryName = GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
+        managedPackage(committed, uri, tree = true, entryName = SCAN_GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
             copyDirectory(document, staging, staging, "", 0, Budget(), mutableSetOf(), mutableListOf())
-            val result = buildScriptConfig(staging, destination, folderName)
+            val result = buildScriptConfig(staging, destination, folderName, SCAN_GENERATED_CONFIG)
             result
         }
     }
@@ -173,21 +179,21 @@ class LocalConfigImporter(
         val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         if (ext == "php") throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了，请选 py/js 文件")
         if (ext !in setOf("py", "js")) throw IOException("请选择单个 .py 或 .js 文件源")
-        managedPackage(committed, uri, tree = false, entryName = GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
+        managedPackage(committed, uri, tree = false, entryName = SINGLE_GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
             val copied = File(staging, name)
             copyFile(uri, copied, Budget())
             if (copied.length() == 0L) throw IOException("所选文件是空的：$name")
-            buildScriptConfig(staging, destination, copied.nameWithoutExtension)
+            buildScriptConfig(staging, destination, copied.nameWithoutExtension, SINGLE_GENERATED_CONFIG)
         }
     }
 
-    private fun buildScriptConfig(staging: File, destination: File, displayName: String): ScriptImport {
+    private fun buildScriptConfig(staging: File, destination: File, displayName: String, generatedName: String): ScriptImport {
         val scripts = mutableListOf<String>()
         var skipped = 0
         staging.walkTopDown().forEach { file ->
             if (!file.isFile) return@forEach
             val relative = file.relativeTo(staging).path.replace(File.separatorChar, '/')
-            if (relative == GENERATED_CONFIG) return@forEach
+            if (relative == generatedName) return@forEach
             val ext = file.extension.lowercase(java.util.Locale.ROOT)
             when {
                 ext in setOf("py", "js") && file.length() > 0 -> scripts += relative
@@ -209,10 +215,10 @@ class LocalConfigImporter(
                 put("changeable", 1)
             })
         }
-        File(staging, GENERATED_CONFIG).writeText(
+        File(staging, generatedName).writeText(
             JSONObject().put("sites", sites).toString(), Charsets.UTF_8,
         )
-        val cfg = config(File(destination, GENERATED_CONFIG), copied = true, root = destination, relative = GENERATED_CONFIG)
+        val cfg = config(File(destination, generatedName), copied = true, root = destination, relative = generatedName)
         return ScriptImport(cfg.copy(name = displayName), scripts.size, skipped)
     }
 
@@ -680,6 +686,8 @@ class LocalConfigImporter(
 
     private companion object {
         const val GENERATED_CONFIG = "koreplay-generated.json"
+        const val SCAN_GENERATED_CONFIG = "koreplay-scan-generated.json"
+        const val SINGLE_GENERATED_CONFIG = "koreplay-single-generated.json"
         val HASH_U = Regex("#U([0-9a-fA-F]{4})")
         val RESOURCE_FIELDS = setOf("spider", "api", "jar", "ext", "url", "urls", "playurl", "epg", "logo",
             "wallpaper", "danmaku", "script", "file", "path", "uri", "src", "source", "catchup-source")

@@ -111,6 +111,12 @@ fun rememberLocalConfigActions(title: String, onPicked: (api: String, name: Stri
         }
     }
 
+    suspend fun handleZip(uri: Uri) {
+        val result = importer.importZip(uri)
+        pending = result
+        if (result.candidates.size == 1) accept(importer.validateSelection(result.candidates.single()))
+    }
+
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) launchImport {
             retainPermission(uri)
@@ -119,9 +125,7 @@ fun rememberLocalConfigActions(title: String, onPicked: (api: String, name: Stri
                     ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull().orEmpty()
             if (display.endsWith(".zip", true)) {
-                val result = importer.importZip(uri)
-                pending = result
-                if (result.candidates.size == 1) accept(importer.validateSelection(result.candidates.single()))
+                handleZip(uri)
             } else {
                 accept(importer.importFile(uri, LocalConfigImporter.Mode.COPY))
             }
@@ -150,6 +154,12 @@ fun rememberLocalConfigActions(title: String, onPicked: (api: String, name: Stri
         onImportCopy = { target ->
             selectedMode = LocalConfigImporter.Mode.COPY
             launchPicker(target)
+        },
+        onZipDocument = { uri ->
+            launchImport {
+                retainPermission(uri)
+                handleZip(uri)
+            }
         },
     )
     val reading = busy || linkedPicker.busy
