@@ -101,6 +101,26 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         setContentView(scroll)
     }
 
+    private fun showCrashLog(log: String) {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        fun label(value: String, size: Float) = TextView(this).apply { text = value; textSize = size; setTextIsSelectable(true); column.addView(this) }
+        fun action(title: String, click: () -> Unit) = Button(this).apply { text = title; setOnClickListener { click() }; column.addView(this) }
+        label("上次启动崩溃", 21f)
+        label("复制下面的日志发给开发者，然后点继续进入。", 14f)
+        action("复制崩溃日志") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("崩溃日志", log))
+            Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
+        }
+        action("清除并继续进入") {
+            com.github.tvbox.osc.mobile.bootstrap.CrashLog.clear(this)
+            recreate()
+        }
+        label(log.take(6000), 12f)
+        setContentView(ScrollView(this).apply { addView(column) })
+    }
+
     companion object {
         data class PushRequest(val id: Long, val content: String)
 
@@ -155,6 +175,10 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         super.onCreate(savedInstanceState)
         ReleaseIntegrity.startupFailure?.let {
             showStartupFailure(it)
+            return
+        }
+        com.github.tvbox.osc.mobile.bootstrap.CrashLog.previous(this)?.let { log ->
+            showCrashLog(log)
             return
         }
         // Every cold launch checks the user-configured source; foreground resumes are throttled.
