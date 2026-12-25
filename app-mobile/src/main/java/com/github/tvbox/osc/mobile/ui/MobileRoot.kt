@@ -134,8 +134,6 @@ import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
-import com.github.tvbox.osc.mobile.ui.home.OpenSourceEnvelopeDialog
-import com.github.tvbox.osc.mobile.ui.home.OpenSourceLetterPrefs
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.AboutDialog
@@ -293,16 +291,6 @@ fun MobileRoot() {
     /** 首页主题打开了二级分类页：这时不显示底部导航 */
     var homeSubPage by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
-    var showOpenSourceLetter by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-            kotlinx.coroutines.delay(450)
-            if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-                OpenSourceLetterPrefs.markAutoShownThisSession()
-                showOpenSourceLetter = true
-            }
-        }
-    }
     var showApiPicker by remember { mutableStateOf(false) }
     var showPush by rememberSaveable { mutableStateOf(false) }
     var pendingLocalVideo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1291,22 +1279,6 @@ fun MobileRoot() {
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
-                    val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
-                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                            state = starState,
-                            onStar = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                                com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
-                            },
-                            onDismissOnce = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                            },
-                            onNeverRemind = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
-                            },
-                        )
-                    }
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
@@ -1745,26 +1717,10 @@ fun MobileRoot() {
     if (showAbout) {
         AboutDialog(
             version = versionName(context),
-            onOpenLetter = {
-                showAbout = false
-                showOpenSourceLetter = true
-            },
             onDismiss = { showAbout = false },
         )
     }
 
-    if (showOpenSourceLetter) {
-        OpenSourceEnvelopeDialog(
-            onKeepForLater = {
-                OpenSourceLetterPrefs.markAutoShownThisSession()
-                showOpenSourceLetter = false
-            },
-            onDestroyForever = {
-                OpenSourceLetterPrefs.markDestroyed()
-                showOpenSourceLetter = false
-            },
-        )
-    }
 
     if (showPush) {
         com.github.tvbox.osc.mobile.ui.push.PushDialog(

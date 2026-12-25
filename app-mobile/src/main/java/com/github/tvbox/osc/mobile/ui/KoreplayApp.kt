@@ -9,8 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
-import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconApplier
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
@@ -40,17 +38,6 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
     }
 
     KoreplayTheme(config) {
-        var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
-        if (accepted) {
-            MobileRoot()
-        } else {
-            DisclaimerGate(
-                onAccept = {
-                    Disclaimer.accept()
-                    accepted = true
-                },
-                onDecline = onDecline,
-            )
-        }
+        MobileRoot()
     }
 }
