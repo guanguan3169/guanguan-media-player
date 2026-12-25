@@ -91,6 +91,16 @@ internal fun rememberLegacyLocalConfigPicker(
         }
     }
 
+    fun isZipDocument(uri: Uri): Boolean {
+        val display = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull().orEmpty()
+        if (display.endsWith(".zip", true)) return true
+        val path = runCatching { LocalConfig.fromContentUri(context, uri) }.getOrNull().orEmpty()
+        return path.endsWith(".zip", true)
+    }
+
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && isZipDocument(uri)) {
             // 压缩包不能关联原文件直读，必须走解包导入，否则 clan 服务只会给 zip 本体
@@ -119,15 +129,6 @@ internal fun rememberLegacyLocalConfigPicker(
         }
     }
 
-    fun isZipDocument(uri: Uri): Boolean {
-        val display = runCatching {
-            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull().orEmpty()
-        if (display.endsWith(".zip", true)) return true
-        val path = runCatching { LocalConfig.fromContentUri(context, uri) }.getOrNull().orEmpty()
-        return path.endsWith(".zip", true)
-    }
 
     fun launchPicker(target: LocalConfigTarget) {
         error = null
