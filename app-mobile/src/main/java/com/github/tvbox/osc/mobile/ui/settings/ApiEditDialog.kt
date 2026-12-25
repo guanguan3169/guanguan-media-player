@@ -106,14 +106,26 @@ fun ApiEditDialog(
                 ) {
                     // 标题 + 本地导入
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (original == null) "添加接口" else "编辑接口",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (original == null) "添加接口" else "编辑接口",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                            )
+                            if (original == null) {
+                                Text(
+                                    "（支持添加压缩包）",
+                                    fontSize = 12.sp,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Text(
                             "本地导入",
                             fontSize = 14.sp,

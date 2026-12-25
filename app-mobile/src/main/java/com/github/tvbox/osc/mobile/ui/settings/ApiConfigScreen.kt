@@ -366,12 +366,6 @@ fun ApiConfigScreen(
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
                 SettingsIntro("点一下切换为当前接口，按住右侧手柄拖动排序，更多操作在 ⋮ 菜单里。")
-                Spacer(Modifier.height(10.dp))
-                SettingsPrimaryButton(
-                    text = if (importBusy) "正在导入…" else "导入压缩包（zip，不用解压）",
-                    onClick = { if (!importBusy) zipLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Spacer(Modifier.height(12.dp))
                 lines.forEachIndexed { index, line ->
                     val current = line.url == activeUrl
