@@ -155,70 +155,75 @@ class LocalConfigImporter(
         return importZip(Uri.fromFile(file))
     }
 
-    /** 扫描文件夹：递归收集 py/js 文件源，整体生成一个接口配置（每文件一个站点）。 */
-    suspend fun importScriptTree(uri: Uri): ScriptImport = importIo { committed ->
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT || !DocumentsContract.isTreeUri(uri)) {
-            throw IOException("请选择要扫描的文件夹")
+    /**
+     * 扫描文件夹（直读原文件，像微光）：不复制源文件、不生成脚本副本。
+     * 只写一份引用清单配置，站点 api 指向原文件 clan 路径，原文件改了跟着变。
+     * 同一文件夹重复扫描覆盖同一份清单，不留附加物。
+     */
+    suspend fun importScriptTree(uri: Uri): ScriptImport = importIo {
+        if (!LocalConfig.hasStoragePermission(context)) {
+            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给羊壳开启后重试")
         }
-        val rootId = DocumentsContract.getTreeDocumentId(uri)
-        val document = DocumentsContract.buildDocumentUriUsingTree(uri, rootId)
-        if (!isDirectory(document)) throw IOException("所选项目不是可读取的文件夹")
-        val folderName = displayName(document).ifBlank { "扫描文件夹" }
-        managedPackage(committed, uri, tree = true, entryName = SCAN_GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
-            copyDirectory(document, staging, staging, "", 0, Budget(), mutableSetOf(), mutableListOf())
-            val result = buildScriptConfig(staging, destination, folderName, SCAN_GENERATED_CONFIG)
-            result
+        val directory = LocalConfig.fromTreeUri(context, uri)
+            ?: throw IOException("读不到这个文件夹的真实路径，请从手机存储里选择文件夹")
+        val scripts = mutableListOf<File>()
+        var skipped = 0
+        directory.walkTopDown().maxDepth(limits.maxDepth).forEach { file ->
+            if (!file.isFile) return@forEach
+            val ext = file.extension.lowercase(java.util.Locale.ROOT)
+            when {
+                ext in setOf("py", "js") && file.length() > 0 -> scripts += file
+                ext in setOf("py", "js", "php") -> skipped++
+            }
         }
+        if (scripts.isEmpty()) throw IOException("没有找到可用的 .py/.js 文件源" + if (skipped > 0) "（跳过 $skipped 个空文件/php 文件）" else "")
+        if (scripts.size > limits.maxFiles) throw IOException("文件夹里文件源超过 ${limits.maxFiles} 个上限")
+        scripts.sortBy { it.absolutePath }
+        buildDirectConfig(scripts, directory.name.ifBlank { "扫描文件夹" }, SCAN_GENERATED_CONFIG, "scan-" + md5(directory.canonicalPath), skipped)
     }
 
-    /** 单文件导入：选一个 py/js 文件，直接生成单站接口。 */
-    suspend fun importSingleScript(uri: Uri): ScriptImport = importIo { committed ->
+    /** 单文件导入（直读原文件）：只写引用清单，站点指向原文件路径，不复制。 */
+    suspend fun importSingleScript(uri: Uri): ScriptImport = importIo {
         requireLocalUri(uri)
         val name = displayName(uri)
         requireName(name)
         val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         if (ext == "php") throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了，请选 py/js 文件")
         if (ext !in setOf("py", "js")) throw IOException("请选择单个 .py 或 .js 文件源")
-        managedPackage(committed, uri, tree = false, entryName = SINGLE_GENERATED_CONFIG, mode = Mode.COPY) { staging, destination ->
-            val copied = File(staging, name)
-            copyFile(uri, copied, Budget())
-            if (copied.length() == 0L) throw IOException("所选文件是空的：$name")
-            buildScriptConfig(staging, destination, copied.nameWithoutExtension, SINGLE_GENERATED_CONFIG)
+        if (!LocalConfig.hasStoragePermission(context)) {
+            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给羊壳开启后重试")
         }
+        val path = LocalConfig.fromContentUri(context, uri)
+            ?: throw IOException("读不到这个文件的真实路径，请从手机存储里选择文件")
+        val file = File(path)
+        if (!file.isFile || file.length() == 0L) throw IOException("所选文件不存在或是空的：$name")
+        buildDirectConfig(listOf(file), file.nameWithoutExtension, SINGLE_GENERATED_CONFIG, "single-" + md5(file.canonicalPath), 0)
     }
 
-    private fun buildScriptConfig(staging: File, destination: File, displayName: String, generatedName: String): ScriptImport {
-        val scripts = mutableListOf<String>()
-        var skipped = 0
-        staging.walkTopDown().forEach { file ->
-            if (!file.isFile) return@forEach
-            val relative = file.relativeTo(staging).path.replace(File.separatorChar, '/')
-            if (relative == generatedName) return@forEach
-            val ext = file.extension.lowercase(java.util.Locale.ROOT)
-            when {
-                ext in setOf("py", "js") && file.length() > 0 -> scripts += relative
-                ext in setOf("py", "js", "php") -> skipped++
-            }
-        }
-        if (scripts.isEmpty()) throw IOException("没有找到可用的 .py/.js 文件源" + if (skipped > 0) "（跳过 $skipped 个空文件/php 文件）" else "")
-        scripts.sort()
+    /** 引用清单：sites 的 api 是原文件 clan 路径；清单本身按来源路径定名覆盖，不累积。 */
+    private fun buildDirectConfig(
+        scripts: List<File>, displayName: String, generatedName: String, identity: String, skipped: Int,
+    ): ScriptImport {
         val sites = JSONArray()
-        scripts.forEach { relative ->
-            val fileName = relative.substringAfterLast('/')
+        scripts.forEach { file ->
+            val api = LocalConfig.toApi(file)
+                ?: throw IOException("源文件不在手机存储目录中，无法直读：${file.name}")
             sites.put(JSONObject().apply {
-                put("key", "local_" + md5(relative).take(12))
-                put("name", fileName.substringBeforeLast('.'))
+                put("key", "local_" + md5(file.canonicalPath).take(12))
+                put("name", file.nameWithoutExtension)
                 put("type", 3)
-                put("api", "./$relative")
+                put("api", api)
                 put("searchable", 1)
                 put("quickSearch", 1)
                 put("changeable", 1)
             })
         }
-        File(staging, generatedName).writeText(
-            JSONObject().put("sites", sites).toString(), Charsets.UTF_8,
-        )
-        val cfg = config(File(destination, generatedName), copied = true, root = destination, relative = generatedName)
+        val external = context.getExternalFilesDir(null) ?: throw IOException("应用存储不可用")
+        val dir = File(File(external, "generated_configs"), identity)
+        makeDirectory(dir)
+        val target = File(dir, generatedName)
+        target.writeText(JSONObject().put("sites", sites).toString(), Charsets.UTF_8)
+        val cfg = config(target, copied = false, root = dir, relative = generatedName, linked = true)
         return ScriptImport(cfg.copy(name = displayName), scripts.size, skipped)
     }
 

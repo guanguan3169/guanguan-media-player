@@ -395,6 +395,10 @@ class ApiConfigViewModel : ViewModel() {
             list.remove(line.raw)
             remaining += list
         }
+        // 不留附加物：删接口时清掉它独占的引用清单/压缩包解出的一份
+        if (remaining.none { HistoryHelper.getApiLineUrl(it) == line.url }) {
+            viewModelScope.launch(Dispatchers.IO) { cleanupInterfaceFiles(activity, line.url) }
+        }
         if (line.url == _activeUrl.value) {
             val next = remaining.firstOrNull()
             if (next == null) {
@@ -417,6 +421,23 @@ class ApiConfigViewModel : ViewModel() {
             // 删掉的是非当前 node 接口：只清它的运行缓存，不动当前服务
             viewModelScope.launch {
                 runCatching { NodeJsSpiderService.clearCache(activity, line.url) }
+            }
+        }
+    }
+
+    private fun cleanupInterfaceFiles(activity: Activity, url: String) {
+        runCatching {
+            val file = zipLocalFile(url) ?: return
+            val external = activity.getExternalFilesDir(null) ?: return
+            val generatedRoot = java.io.File(external, "generated_configs").canonicalFile
+            val managedRoot = java.io.File(external, "local_configs").canonicalFile
+            var dir = file.canonicalFile.parentFile ?: return
+            // 只删 generated_configs/<id> 或 local_configs/<uuid> 这一层，绝不碰原文件
+            if (dir.parentFile == managedRoot) {
+                runCatching { com.github.tvbox.osc.util.LocalConfigSources.unregister(activity, dir) }
+                dir.deleteRecursively()
+            } else if (dir.parentFile == generatedRoot) {
+                dir.deleteRecursively()
             }
         }
     }

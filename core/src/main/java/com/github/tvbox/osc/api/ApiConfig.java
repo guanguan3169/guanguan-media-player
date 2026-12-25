@@ -217,7 +217,10 @@ public class ApiConfig {
             return;
         }
         // The script catalog is regenerated at the same URL whenever custom sources change.
+        // 扫描/单文件引用清单同址覆盖更新，不走配置缓存，原文件增删改立即生效
         final boolean allowCachedConfig = !LocalConfigSources.SCRIPT_CATALOG_URL.equals(apiUrl)
+                && !apiUrl.contains("koreplay-scan-generated.json")
+                && !apiUrl.contains("koreplay-single-generated.json")
                 && !LocalConfigSources.isManaged(App.getInstance(), apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && allowCachedConfig && cache.exists()) {
