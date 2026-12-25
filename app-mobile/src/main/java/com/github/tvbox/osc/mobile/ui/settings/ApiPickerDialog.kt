@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.github.tvbox.osc.mobile.data.ApiLine
+import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
 
 /** 切换接口弹窗，对应 _ApiConfigSelectorDialog */
 @Composable
@@ -55,6 +61,9 @@ fun ApiPickerDialog(
         return
     }
     val scheme = MaterialTheme.colorScheme
+    val visible = remember(lines) { lines.filter { !LocalScriptSourceStore.isAggregate(it.url) } }
+    val activeCategory = visible.firstOrNull { it.url == activeUrl }?.category ?: 0
+    var tab by remember(activeUrl) { mutableIntStateOf(activeCategory) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = scheme.surface,
@@ -91,7 +100,7 @@ fun ApiPickerDialog(
 
                 Spacer(Modifier.height(12.dp))
 
-                if (lines.isEmpty()) {
+                if (visible.isEmpty()) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -118,13 +127,55 @@ fun ApiPickerDialog(
                         }
                     }
                 } else {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(scheme.surfaceContainer)
+                            .padding(4.dp),
+                    ) {
+                        listOf("常规接口源", "扫描文件夹", "单文件导入").forEachIndexed { index, label ->
+                            val selected = tab == index
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                                    .clickable { tab = index }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        label, fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                    )
+                                    if (index == activeCategory && visible.any { it.url == activeUrl }) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val tabLines = visible.filter { it.category == tab }
+                    if (tabLines.isEmpty()) {
+                        Text(
+                            when (tab) {
+                                1 -> "暂无扫描接口"
+                                2 -> "暂无单文件接口"
+                                else -> "暂无常规接口"
+                            },
+                            fontSize = 14.sp, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp).align(Alignment.CenterHorizontally),
+                        )
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        lines.forEach { line ->
+                        tabLines.forEach { line ->
                             ApiPickerRow(
                                 name = line.name,
                                 selected = line.url == activeUrl,
