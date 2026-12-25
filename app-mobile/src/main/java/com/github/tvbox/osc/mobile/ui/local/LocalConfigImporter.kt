@@ -14,6 +14,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import java.nio.charset.Charset
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -98,54 +100,81 @@ class LocalConfigImporter(
         val name = displayName(uri)
         if (!name.endsWith(".zip", true)) throw IOException("请选择 .zip 压缩包")
         managedPackage(committed, uri, tree = false, entryName = name, mode = Mode.COPY) { staging, destination ->
-            val budget = Budget()
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw IOException("文件提供方无法打开所选压缩包")
-            ZipInputStream(input.buffered()).use { zip ->
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val entry = zip.nextEntry ?: break
-                    budget.entries++
-                    if (budget.entries > limits.maxEntries) throw IOException("压缩包条目超过 ${limits.maxEntries} 项上限")
-                    val decoded = decodeHashU(entry.name.replace('\\', '/'))
-                    val parts = decoded.split('/').filter { it.isNotEmpty() && it != "." }
-                    if (parts.any { it == ".." }) throw IOException("压缩包包含越界路径：${decoded.take(120)}")
-                    if (parts.isEmpty()) continue
-                    parts.forEach { requireName(it) }
-                    val target = File(staging, parts.joinToString("/"))
-                    if (!target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath())) {
-                        throw IOException("压缩包包含越界路径：${decoded.take(120)}")
+            // 包内中文文件名常见 GBK 编码且无 UTF-8 标记（样本 SS.zip 实测），
+            // ZipInputStream 默认 UTF-8 严格解码会抛 MALFORMED。先 UTF-8，失败清掉半成品回退 GB18030/GBK 重读条目名。
+            val charsets = listOf(Charsets.UTF_8, Charset.forName("GB18030"), Charset.forName("GBK"))
+            var lastError: Exception? = null
+            var extracted = false
+            for ((index, charset) in charsets.withIndex()) {
+                try {
+                    extractZip(uri, staging, charset)
+                    extracted = true
+                    break
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    val malformed = error is CharacterCodingException ||
+                        error is IllegalArgumentException ||
+                        (error.message?.contains("MALFORMED", true) == true)
+                    if (!malformed || index == charsets.lastIndex) {
+                        if (malformed) throw IOException("压缩包内文件名编码无法识别（已试 UTF-8、GB18030、GBK），请在电脑上重新打包为 UTF-8 文件名后再导入", error)
+                        throw error
                     }
-                    if (entry.isDirectory || decoded.endsWith("/")) {
-                        makeDirectory(target)
-                    } else {
-                        target.parentFile?.let { makeDirectory(it) }
-                        if (target.exists()) throw IOException("压缩包包含重复文件：$decoded")
-                        if (++budget.files > limits.maxFiles) throw IOException("压缩包文件数量超过 ${limits.maxFiles} 个上限")
-                        target.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var bytes = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = zip.read(buffer)
-                                if (count < 0) break
-                                if (count == 0) continue
-                                bytes += count
-                                budget.bytes += count
-                                if (bytes > limits.maxFileBytes) throw IOException("压缩包中的文件超过 ${limits.maxFileBytes / (1024 * 1024)} MB 上限：${target.name}")
-                                if (budget.bytes > limits.maxTotalBytes) throw IOException("压缩包解压后超过 ${limits.maxTotalBytes / (1024 * 1024)} MB 上限")
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    }
-                    zip.closeEntry()
+                    lastError = error
+                    staging.listFiles()?.forEach { deleteTree(it) }
                 }
             }
+            if (!extracted) throw IOException("压缩包解包失败：文件名编码无法识别", lastError)
             val candidates = findConfigCandidates(staging)
             if (candidates.isEmpty()) throw IOException("压缩包里没有找到配置 json/txt（需含 sites 站点列表）")
             ImportedPackage(destination, candidates.map { relative ->
                 config(File(destination, relative), copied = true, root = destination, relative = relative)
             })
+        }
+    }
+
+    private suspend fun extractZip(uri: Uri, staging: File, charset: Charset) {
+        val budget = Budget()
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("文件提供方无法打开所选压缩包")
+        ZipInputStream(input.buffered(), charset).use { zip ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val entry = zip.nextEntry ?: break
+                budget.entries++
+                if (budget.entries > limits.maxEntries) throw IOException("压缩包条目超过 ${limits.maxEntries} 项上限")
+                val decoded = decodeHashU(entry.name.replace('\\', '/'))
+                val parts = decoded.split('/').filter { it.isNotEmpty() && it != "." }
+                if (parts.any { it == ".." }) throw IOException("压缩包包含越界路径：${decoded.take(120)}")
+                if (parts.isEmpty()) continue
+                parts.forEach { requireName(it) }
+                val target = File(staging, parts.joinToString("/"))
+                if (!target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath())) {
+                    throw IOException("压缩包包含越界路径：${decoded.take(120)}")
+                }
+                if (entry.isDirectory || decoded.endsWith("/")) {
+                    makeDirectory(target)
+                } else {
+                    target.parentFile?.let { makeDirectory(it) }
+                    if (target.exists()) throw IOException("压缩包包含重复文件：$decoded")
+                    if (++budget.files > limits.maxFiles) throw IOException("压缩包文件数量超过 ${limits.maxFiles} 个上限")
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var bytes = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
+                            bytes += count
+                            budget.bytes += count
+                            if (bytes > limits.maxFileBytes) throw IOException("压缩包中的文件超过 ${limits.maxFileBytes / (1024 * 1024)} MB 上限：${target.name}")
+                            if (budget.bytes > limits.maxTotalBytes) throw IOException("压缩包解压后超过 ${limits.maxTotalBytes / (1024 * 1024)} MB 上限")
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                zip.closeEntry()
+            }
         }
     }
 
@@ -442,7 +471,10 @@ class LocalConfigImporter(
                 is CancellationException -> throw error
                 is IOException -> throw error
                 is SecurityException -> throw IOException("没有读取所选文件的权限，请重新选择", error)
-                is Exception -> throw IOException("本地配置导入失败：${error.message ?: "文件提供方不可用"}", error)
+                is Exception -> throw IOException(
+                    if (error.message?.contains("MALFORMED", true) == true)
+                        "本地配置导入失败：文件或压缩包内文件名编码无法识别，请确认文件完整后重试"
+                    else "本地配置导入失败：${error.message ?: "文件提供方不可用"}", error)
                 else -> throw error
             }
         }
