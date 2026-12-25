@@ -589,7 +589,7 @@ class HomeViewModel : ViewModel() {
                 keepSnapshot(requestApiUrl)
                 return
             }
-            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
+            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据" + (xml?.errorMessage?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "")) }
             return
         }
 

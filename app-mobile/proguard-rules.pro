@@ -329,3 +329,8 @@
 # 扩展直注册入口与接口
 -keep class com.github.tvbox.osc.mobile.ext.** { *; }
 -keep class com.github.tvbox.osc.mobile.extension.** { *; }
+
+# personal.22: jar/PY/JS 爬虫运行时按类名引用宿主 API，R8 裁剪会让模拟器首页 homeContent 失败
+-keep class com.github.tvbox.osc.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class com.google.gson.** { *; }

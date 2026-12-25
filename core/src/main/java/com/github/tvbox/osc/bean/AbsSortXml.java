@@ -17,6 +17,9 @@ public class AbsSortXml implements Serializable {
     /** Request/parse failure, distinct from a successful response with no categories. */
     public transient boolean requestFailed;
 
+    /** 真实失败原因，首页错误页直接显示，不许吞。 */
+    public transient String errorMessage;
+
     /** Categories loaded, but the separate home recommendation request failed. */
     public transient boolean recommendFailed;
 

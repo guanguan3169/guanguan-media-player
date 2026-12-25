@@ -238,6 +238,21 @@ public class SourceViewModel extends ViewModel {
         sortResult.postValue(attachSortSource(sourceKey, sortXml));
     }
 
+    private void postSortError(String sourceKey, String error) {
+        AbsSortXml sortXml = new AbsSortXml();
+        sortXml.requestFailed = true;
+        sortXml.errorMessage = error;
+        sortResult.postValue(attachSortSource(sourceKey, sortXml));
+    }
+
+    private static String describeError(Throwable e) {
+        if (e == null) return "未知错误";
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        String msg = cause.getMessage();
+        return cause.getClass().getSimpleName() + (msg == null || msg.isEmpty() ? "" : ": " + msg);
+    }
+
     private static boolean hasActionSort(AbsSortXml sortXml) {
         if (sortXml == null) return false;
         if (hasActionVideo(sortXml.videoList)) return true;
@@ -336,17 +351,23 @@ public class SourceViewModel extends ViewModel {
                         }
                     });
                     String sortJson = null;
+                    String sortError = null;
                     try {
                         sortJson = future.get(30, TimeUnit.SECONDS);
+                        if (sortJson == null || sortJson.trim().isEmpty() || "{}".equals(sortJson.trim())) {
+                            sortError = "源 homeContent 返回空（api=" + sourceBean.getApi() + "）";
+                            sortJson = null;
+                        }
                     } catch (TimeoutException e) {
                         LOG.i("echo--getSort-timeout--" + sourceBean.getKey());
+                        sortError = "源 homeContent 超时 30 秒";
                         e.printStackTrace();
                         future.cancel(true);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     } catch (ExecutionException e) {
-                        Throwable cause = e.getCause();
-                        LOG.i("echo--getSort-error--" + sourceBean.getKey() + "--" + e.getClass().getSimpleName() + "--" + (cause != null ? cause.getClass().getSimpleName() + ":" + cause.getMessage() : e.getMessage()));
+                        sortError = describeError(e);
+                        LOG.i("echo--getSort-error--" + sourceBean.getKey() + "--" + sortError);
                         e.printStackTrace();
                     } finally {
                         if (Thread.currentThread().isInterrupted()) {
@@ -378,7 +399,7 @@ public class SourceViewModel extends ViewModel {
                             }
                         } else {
                             trace("sort", sourceBean, "结束", "result=null elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                            postSortResult(sourceKey, null);
+                            postSortError(sourceKey, sortError != null ? sortError : "源没有返回数据");
                         }
                         try {
                             executor.shutdownNow();
@@ -442,7 +463,7 @@ public class SourceViewModel extends ViewModel {
                         public void onError(Response<String> response) {
                             super.onError(response);
                             trace("sort", sourceBean, "异常", "http=" + response.code() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                            postSortResult(sourceKey, null);
+                            postSortError(sourceKey, "HTTP " + response.code() + (response.getException() != null ? " " + describeError(response.getException()) : ""));
                         }
                     });
         }else if (type == 4) {
