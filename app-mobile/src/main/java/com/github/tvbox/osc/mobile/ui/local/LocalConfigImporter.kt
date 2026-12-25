@@ -237,7 +237,16 @@ class LocalConfigImporter(
                 file.name.equals("index.js.md5", true)
             if (isConfig) found += relative.count { it == '/' } to relative
         }
-        return found.sortedWith(compareBy({ it.first }, { it.second })).map { it.second }
+        // 压缩包就是未解压的本地包：配置常在包内一层子文件夹（如 SS/wo.txt、pro/demo.json），
+        // 相对引用按配置所在目录解析。候选排序：层级浅优先，常见配置名优先，避免选到数据 json。
+        fun nameRank(relative: String): Int = when (relative.substringAfterLast('/').lowercase(java.util.Locale.ROOT)) {
+            "wo.txt" -> 0
+            "demo.json" -> 1
+            "config.json", "config.txt" -> 2
+            "index.js.md5" -> 3
+            else -> 4
+        }
+        return found.sortedWith(compareBy({ it.first }, { nameRank(it.second) }, { it.second })).map { it.second }
     }
 
     private fun decodeHashU(name: String): String =
