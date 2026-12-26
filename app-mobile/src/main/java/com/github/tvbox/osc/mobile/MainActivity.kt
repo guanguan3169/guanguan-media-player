@@ -252,28 +252,30 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
     }
 
+    /**
+     * 外部应用打开/分享文件（微信、QQ 收到的 py/js 等）：content URI 路径不带
+     * 扩展名、MIME 常是 application/octet-stream，不能按路径后缀过滤，否则
+     * 文件根本进不来。只要是 content/file 文件型 intent 就交给导入器按
+     * 显示文件名分流（py/js 进单文件导入，json/txt/zip 进常规接口）。
+     * 纯文本分享（无文件 URI）仍走推送，不在这里拦截。
+     */
     private fun publishExternalScriptIntent(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_SEND &&
+            intent.action != Intent.ACTION_SEND_MULTIPLE
+        ) return false
         val uris = ArrayList<Uri>()
-        val scriptMime = intent.type?.lowercase()?.let {
-            it == "text/x-python" || it == "text/javascript" ||
-                it == "application/javascript" || it == "application/x-javascript"
-        } == true
-        intent.data?.let { if (scriptMime || isScriptUri(it)) uris += it }
-        val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-        if (stream != null && (scriptMime || isScriptUri(stream))) uris += stream
+        fun consider(uri: Uri?) {
+            if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) uris += uri
+        }
+        consider(intent.data)
+        consider(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.forEach(::consider)
         val clipData: ClipData? = intent.clipData
         if (clipData != null) {
-            for (index in 0 until clipData.itemCount) {
-                clipData.getItemAt(index).uri?.let { if (scriptMime || isScriptUri(it)) uris += it }
-            }
+            for (index in 0 until clipData.itemCount) consider(clipData.getItemAt(index).uri)
         }
         if (uris.isNotEmpty()) _externalScriptUris.tryEmit(uris.distinct())
         return uris.isNotEmpty()
-    }
-
-    private fun isScriptUri(uri: Uri): Boolean {
-        val path = uri.path.orEmpty().lowercase()
-        return path.endsWith(".py") || path.endsWith(".js")
     }
 
     /** 自动画中画（Android 12 以下）：回桌面、切应用时进入小窗 */

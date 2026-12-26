@@ -403,30 +403,30 @@ fun MobileRoot() {
         runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.runAppStart(context) }
     }
 
-    // 其它应用通过“打开方式”把 .py/.js 交给 Koreplay 时，走单文件导入
-    // （直读原文件），不再进已去掉的自定义站源合集。
+    // 其它应用（微信/QQ）通过“打开方式”把文件交给 Koreplay 时自动导入：
+    // py/js 落一份到应用目录并归单文件导入分类，不再进已去掉的自定义站源合集。
     LaunchedEffect(activity) {
         val host = activity ?: return@LaunchedEffect
         MainActivity.externalScriptUris.collect { uris ->
             page = Page.ApiList
             scope.launch {
                 val importer = com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter(context)
-                var count = 0
+                var lastMessage: String? = null
                 var lastError: String? = null
                 for (uri in uris) {
                     try {
-                        val result = importer.importSingleScript(uri)
+                        val result = importer.importExternalFile(uri)
                         apiVm.save(null, result.config.name, result.config.api, host, true) {}
-                        count++
+                        lastMessage = result.message
                     } catch (e: Exception) {
                         lastError = e.message
                     }
                 }
-                if (count > 0) homeVm.load(host)
+                if (lastMessage != null) homeVm.load(host)
                 Toast.makeText(
                     context,
-                    if (count > 0) "已单文件导入 $count 个站源" else (lastError ?: "未找到可导入的 .py/.js 文件"),
-                    Toast.LENGTH_SHORT,
+                    lastMessage ?: (lastError ?: "未找到可导入的文件"),
+                    Toast.LENGTH_LONG,
                 ).show()
             }
         }

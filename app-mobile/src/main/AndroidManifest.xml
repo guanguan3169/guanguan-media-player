@@ -79,6 +79,31 @@
                 <data android:mimeType="text/javascript" />
                 <data android:mimeType="application/javascript" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:pathPattern=".*\.json" />
+                <data android:scheme="file" android:pathPattern=".*\.json" />
+                <data android:scheme="content" android:pathPattern=".*\.txt" />
+                <data android:scheme="file" android:pathPattern=".*\.txt" />
+                <data android:scheme="content" android:pathPattern=".*\.zip" />
+                <data android:scheme="file" android:pathPattern=".*\.zip" />
+                <data android:pathSuffix=".json" />
+                <data android:pathSuffix=".txt" />
+                <data android:pathSuffix=".zip" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/x-python" />
+                <data android:mimeType="text/javascript" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
             <!-- 插件只从应用内的插件管理页安装，不声明 .koreplugin 的打开方式。 -->
             <!-- DocumentsUI 经常不给 content:// 文件提供扩展名，只提供通用 MIME。 -->
             <intent-filter>

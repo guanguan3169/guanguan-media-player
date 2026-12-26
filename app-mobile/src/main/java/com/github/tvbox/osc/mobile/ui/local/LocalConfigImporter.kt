@@ -229,6 +229,55 @@ class LocalConfigImporter(
         buildDirectConfig(listOf(file), file.nameWithoutExtension, SINGLE_GENERATED_CONFIG, "single-" + md5(file.canonicalPath), 0)
     }
 
+    data class ExternalImport(val config: Config, val message: String)
+
+    /**
+     * 外部应用打开/分享进来的文件（微信、QQ 收到的源）：content URI 只是临时
+     * 授权、没有可长期直读的原路径，py/js 必须落一份到应用目录才能长期用。
+     * 只落这一份必要副本，同名文件重复打开覆盖更新，不累积附加物；
+     * 归类到单文件导入分类。json/txt 配置与 zip 压缩包走现有常规导入。
+     */
+    suspend fun importExternalFile(uri: Uri): ExternalImport {
+        requireLocalUri(uri)
+        val name = displayName(uri)
+        requireName(name)
+        val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        return when (ext) {
+            "py", "js" -> importIo {
+                val external = context.getExternalFilesDir(null) ?: throw IOException("应用存储不可用")
+                val dir = File(external, "single_sources")
+                makeDirectory(dir)
+                val target = File(dir, name)
+                // 先写临时文件再改名覆盖，中途失败不毁掉已导入的同名源
+                val staging = File(dir, ".$name.tmp")
+                try {
+                    copyFile(uri, staging, Budget())
+                    if (staging.length() == 0L) throw IOException("打开的文件是空的：$name")
+                    if (!staging.renameTo(target)) {
+                        staging.copyTo(target, overwrite = true)
+                        staging.delete()
+                    }
+                } catch (error: Exception) {
+                    staging.delete()
+                    throw error
+                }
+                val result = buildDirectConfig(
+                    listOf(target), target.nameWithoutExtension,
+                    SINGLE_GENERATED_CONFIG, "single-" + md5(target.canonicalPath), 0,
+                )
+                ExternalImport(result.config, "已单文件导入「${target.nameWithoutExtension}」并切换")
+            }
+            "php" -> throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了")
+            "json", "txt" -> ExternalImport(importFile(uri, Mode.COPY), "配置接口已导入并切换")
+            "zip" -> {
+                val pkg = importZip(uri)
+                val cfg = validateSelection(pkg.candidates.first())
+                ExternalImport(cfg.copy(name = name.substringBeforeLast('.')), "压缩包接口已导入并切换")
+            }
+            else -> throw IOException("不支持打开这种文件：$name（只支持 py/js 源、json/txt 配置、zip 压缩包）")
+        }
+    }
+
     /** 引用清单：sites 的 api 是原文件 clan 路径；清单本身按来源路径定名覆盖，不累积。 */
     private fun buildDirectConfig(
         scripts: List<File>, displayName: String, generatedName: String, identity: String, skipped: Int,
@@ -544,6 +593,8 @@ class LocalConfigImporter(
         } catch (_: Exception) {
             // Opaque document IDs are not filenames. A safe name is sufficient for a standalone copy.
         }
+        val segment = uri.lastPathSegment?.substringAfterLast('/')?.let { Uri.decode(it) }
+        if (!segment.isNullOrBlank() && segment.contains('.')) return segment
         return "config.json"
     }
 
