@@ -32,6 +32,7 @@ import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HistoryHelper;
 import com.github.tvbox.osc.util.LOG;
+import com.github.tvbox.osc.util.DirectScriptConfig;
 import com.github.tvbox.osc.util.LocalConfigSources;
 import com.github.tvbox.osc.util.M3u8;
 import com.github.tvbox.osc.util.MD5;
@@ -211,16 +212,19 @@ public class ApiConfig {
         return configUrl;
     }
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
+        // personal.32：旧 generated_configs 引用清单迁移到原路径直读地址后清理
+        DirectScriptConfig.migrateLegacy(App.getInstance());
         String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
             callback.error("-1");
             return;
         }
+        if (DirectScriptConfig.isDirect(apiUrl)) {
+            loadDirectScriptConfig(apiUrl, callback);
+            return;
+        }
         // The script catalog is regenerated at the same URL whenever custom sources change.
-        // 扫描/单文件引用清单同址覆盖更新，不走配置缓存，原文件增删改立即生效
         final boolean allowCachedConfig = !LocalConfigSources.SCRIPT_CATALOG_URL.equals(apiUrl)
-                && !apiUrl.contains("koreplay-scan-generated.json")
-                && !apiUrl.contains("koreplay-single-generated.json")
                 && !LocalConfigSources.isManaged(App.getInstance(), apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && allowCachedConfig && cache.exists()) {
@@ -292,6 +296,45 @@ public class ApiConfig {
         });
     }
 
+    /** 扫描/单文件直读：现场按原路径生成站源列表，不落生成配置文件、不走配置缓存。 */
+    private void loadDirectScriptConfig(final String apiUrl, final LoadConfigCallback callback) {
+        configLoadExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String json = null;
+                String error = null;
+                try {
+                    json = DirectScriptConfig.buildConfigJson(apiUrl);
+                } catch (Throwable th) {
+                    error = th.getMessage() != null ? th.getMessage() : th.toString();
+                }
+                final String finalJson = json;
+                final String finalError = error;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
+                            callback.error("接口已切换");
+                            return;
+                        }
+                        if (finalError != null) {
+                            callback.error(finalError);
+                            return;
+                        }
+                        try {
+                            clearApiLinesIfUnmatched(apiUrl);
+                            parseJson(apiUrl, finalJson);
+                            callback.success();
+                        } catch (Throwable th) {
+                            th.printStackTrace();
+                            callback.error("配置解析失败");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     public void loadLiveConfig(boolean useCache, LoadConfigCallback callback) {
         String apiUrl = Hawk.get(HawkConfig.LIVE_API_URL, "");
         if (apiUrl.isEmpty()) {
@@ -299,6 +342,10 @@ public class ApiConfig {
         }
         if (apiUrl.isEmpty()) {
             callback.error("-1");
+            return;
+        }
+        if (DirectScriptConfig.isDirect(apiUrl)) {
+            callback.error("扫描/单文件接口没有直播配置");
             return;
         }
         final String liveApiUrl = apiUrl;

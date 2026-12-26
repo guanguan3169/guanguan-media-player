@@ -388,11 +388,11 @@ object RfwThemeStore {
 
     private fun loadApiOptions(): List<Option> {
         val lines: List<String> = runCatching { Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>()) }.getOrNull().orEmpty()
-        val out = lines.map { Option(HistoryHelper.getApiLineUrl(it), HistoryHelper.getApiLineName(it).ifBlank { HistoryHelper.getApiLineUrl(it) }, HistoryHelper.getApiLineUrl(it)) }
+        val out = lines.map { Option(HistoryHelper.getApiLineUrl(it), HistoryHelper.getApiLineName(it).ifBlank { com.github.tvbox.osc.util.DirectScriptConfig.displayUrl(HistoryHelper.getApiLineUrl(it)) }, com.github.tvbox.osc.util.DirectScriptConfig.displayUrl(HistoryHelper.getApiLineUrl(it))) }
             .filter { it.key.isNotBlank() }
             .toMutableList()
         val current = currentApiUrl()
-        if (current.isNotEmpty() && out.none { it.key == current }) out.add(0, Option(current, "当前接口", current))
+        if (current.isNotEmpty() && out.none { it.key == current }) out.add(0, Option(current, "当前接口", com.github.tvbox.osc.util.DirectScriptConfig.displayUrl(current)))
         return out.distinctBy { it.key }
     }
 

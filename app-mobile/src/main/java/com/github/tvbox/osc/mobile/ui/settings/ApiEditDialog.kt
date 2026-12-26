@@ -63,7 +63,7 @@ fun ApiEditDialog(
     onConfirm: (name: String, url: String, useThis: Boolean) -> Unit,
 ) {
     var name by remember(original) { mutableStateOf(original?.name.orEmpty()) }
-    var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
+    var url by remember(original) { mutableStateOf(original?.displayUrl.orEmpty()) }
     var useThis by remember(original) { mutableStateOf(original == null || isActive) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var urlError by remember { mutableStateOf<String?>(null) }

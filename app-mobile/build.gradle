@@ -134,7 +134,7 @@ android {
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.31.debug'
+            versionNameSuffix '.personal.32.debug'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
         }
         release {
@@ -142,7 +142,7 @@ android {
             minifyEnabled true
             // 个人版全内置：release 构建但保留 .debug 包名与官方版共存，固定钥匙本地重签
             applicationIdSuffix '.debug'
-            versionNameSuffix '.personal.31'
+            versionNameSuffix '.personal.32'
             manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
             vcsInfo.include = false
             shrinkResources false // personal.21: 回退官方配置，资源压缩疑似模拟器启动崩溃

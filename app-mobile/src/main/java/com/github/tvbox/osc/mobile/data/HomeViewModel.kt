@@ -457,13 +457,14 @@ class HomeViewModel : ViewModel() {
 
     // ---- 站源编辑覆盖层：顺序与删除只存本机，不改远程/本地包/原文件 ----
     /**
-     * personal.30 稳定键：扫描/单文件接口地址里带 scan-<文件夹路径md5>/single-<文件路径md5>
-     * 身份段，用「分类+身份段」作键，不受 clan 地址写法变化影响，重新扫描同一文件夹仍套得上；
+     * personal.30 稳定键：扫描/单文件用「分类+scan/single-<原路径md5>」作键，
+     * personal.32 地址改编码原路径后身份段算法不变，旧覆盖层仍套得上；
      * 常规接口用完整地址。旧版 hashCode 键读时回退迁移。
      */
     private fun siteEditKey(): String {
         val url = Hawk.get(HawkConfig.API_URL, "")
-        val identity = Regex("""(scan|single)-[0-9a-fA-F]{16,}""").find(url)?.value
+        val identity = com.github.tvbox.osc.util.DirectScriptConfig.identityOf(url)
+            ?: Regex("""(scan|single)-[0-9a-fA-F]{16,}""").find(url)?.value
         return if (identity != null) {
             val category = if (identity.startsWith("single-")) "single" else "scan"
             "siteEditOverlay:v2:$category:$identity"

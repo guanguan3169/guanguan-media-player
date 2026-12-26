@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import com.github.tvbox.osc.util.DirectScriptConfig
 import com.github.tvbox.osc.util.LocalConfigSources
 import java.io.File
 import java.io.IOException
@@ -185,9 +186,9 @@ class LocalConfigImporter(
     }
 
     /**
-     * 扫描文件夹（直读原文件，像微光）：不复制源文件、不生成脚本副本。
-     * 只写一份引用清单配置，站点 api 指向原文件 clan 路径，原文件改了跟着变。
-     * 同一文件夹重复扫描覆盖同一份清单，不留附加物。
+     * 扫描文件夹（直读原文件，像微光）：不复制源文件、不生成脚本/配置文件。
+     * 接口地址直接编码原文件夹路径，引用清单只存 KV，加载时现场扫描，
+     * 原文件增删改立即生效，不留附加物。
      */
     suspend fun importScriptTree(uri: Uri): ScriptImport = importIo {
         if (!LocalConfig.hasStoragePermission(context)) {
@@ -208,10 +209,10 @@ class LocalConfigImporter(
         if (scripts.isEmpty()) throw IOException("没有找到可用的 .py/.js 文件源" + if (skipped > 0) "（跳过 $skipped 个空文件/php 文件）" else "")
         if (scripts.size > limits.maxFiles) throw IOException("文件夹里文件源超过 ${limits.maxFiles} 个上限")
         scripts.sortBy { it.absolutePath }
-        buildDirectConfig(scripts, directory.name.ifBlank { "扫描文件夹" }, SCAN_GENERATED_CONFIG, "scan-" + md5(directory.canonicalPath), skipped)
+        buildDirectConfig(scripts, directory.name.ifBlank { "扫描文件夹" }, 1, directory, skipped)
     }
 
-    /** 单文件导入（直读原文件）：只写引用清单，站点指向原文件路径，不复制。 */
+    /** 单文件导入（直读原文件）：接口地址编码原文件路径，引用清单只存 KV，不复制、不生成文件。 */
     suspend fun importSingleScript(uri: Uri): ScriptImport = importIo {
         requireLocalUri(uri)
         val name = displayName(uri)
@@ -226,7 +227,7 @@ class LocalConfigImporter(
             ?: throw IOException("读不到这个文件的真实路径，请从手机存储里选择文件")
         val file = File(path)
         if (!file.isFile || file.length() == 0L) throw IOException("所选文件不存在或是空的：$name")
-        buildDirectConfig(listOf(file), file.nameWithoutExtension, SINGLE_GENERATED_CONFIG, "single-" + md5(file.canonicalPath), 0)
+        buildDirectConfig(listOf(file), file.nameWithoutExtension, 2, file, 0)
     }
 
     data class ExternalImport(val config: Config, val message: String)
@@ -266,8 +267,7 @@ class LocalConfigImporter(
                     throw error
                 }
                 val result = buildDirectConfig(
-                    listOf(target), target.nameWithoutExtension,
-                    SINGLE_GENERATED_CONFIG, "single-" + md5(target.canonicalPath), 0,
+                    listOf(target), target.nameWithoutExtension, 2, target, 0,
                 )
                 ExternalImport(result.config, "已单文件导入「${target.nameWithoutExtension}」并切换")
             }
@@ -282,37 +282,21 @@ class LocalConfigImporter(
         }
     }
 
-    /** 引用清单：sites 的 api 是原文件 clan 路径；清单本身按来源路径定名覆盖，不累积。 */
+    /**
+     * 直读接口：地址编码原文件夹/原文件路径，引用清单只存 KV，
+     * 不在工作目录生成配置文件。站点列表加载时由 DirectScriptConfig 现场生成。
+     */
     private fun buildDirectConfig(
-        scripts: List<File>, displayName: String, generatedName: String, identity: String, skipped: Int,
+        scripts: List<File>, displayName: String, category: Int, root: File, skipped: Int,
     ): ScriptImport {
-        val sites = JSONArray()
         scripts.forEach { file ->
             if (LocalConfig.toApi(file) == null) throw IOException("源文件不在手机存储目录中，无法直读：${file.name}")
-            // 直读原文件：PY 运行时认 file:// 原始路径直接 loadFromDisk（不下载副本）；
-            // JS 走 file:// 编码路径经本机服务直读（不走 http 缓存）。相对 ./ 路径不解析，禁用。
-            val api = if (file.extension.equals("py", true)) {
-                "file://" + file.absolutePath
-            } else {
-                "file://" + Uri.encode(file.absolutePath, "/")
-            }
-            sites.put(JSONObject().apply {
-                put("key", "local_" + md5(file.canonicalPath).take(12))
-                put("name", file.nameWithoutExtension)
-                put("type", 3)
-                put("api", api)
-                put("searchable", 1)
-                put("quickSearch", 1)
-                put("changeable", 1)
-            })
         }
-        val external = context.getExternalFilesDir(null) ?: throw IOException("应用存储不可用")
-        val dir = File(File(external, "generated_configs"), identity)
-        makeDirectory(dir)
-        val target = File(dir, generatedName)
-        target.writeText(JSONObject().put("sites", sites).toString(), Charsets.UTF_8)
-        val cfg = config(target, copied = false, root = dir, relative = generatedName, linked = true)
-        return ScriptImport(cfg.copy(name = displayName), scripts.size, skipped)
+        val api = DirectScriptConfig.makeUrl(category, root)
+        DirectScriptConfig.register(api, scripts)
+        val cfg = Config(api, displayName, copied = false, packageRoot = null,
+            relativePath = root.absolutePath, linked = true)
+        return ScriptImport(cfg, scripts.size, skipped)
     }
 
     private fun findConfigCandidates(staging: File): List<String> {
@@ -792,9 +776,6 @@ class LocalConfigImporter(
     }
 
     private companion object {
-        const val GENERATED_CONFIG = "koreplay-generated.json"
-        const val SCAN_GENERATED_CONFIG = "koreplay-scan-generated.json"
-        const val SINGLE_GENERATED_CONFIG = "koreplay-single-generated.json"
         val HASH_U = Regex("#U([0-9a-fA-F]{4})")
         val RESOURCE_FIELDS = setOf("spider", "api", "jar", "ext", "url", "urls", "playurl", "epg", "logo",
             "wallpaper", "danmaku", "script", "file", "path", "uri", "src", "source", "catchup-source")

@@ -34,12 +34,10 @@ sealed interface ApiStatus {
 /** 一条已保存的接口，存储格式同 core：名字 + 制表符 + 地址 */
 data class ApiLine(val name: String, val url: String, val raw: String) {
     val isNode: Boolean get() = NodeJsApiStore.isNodeUrl(url)
-    /** 接口分类：0 常规接口源，1 扫描文件夹，2 单文件导入（生成配置文件名标识，旧生成接口归扫描） */
-    val category: Int get() = when {
-        url.contains("koreplay-single-generated.json") -> 2
-        url.contains("koreplay-scan-generated.json") || url.contains("koreplay-generated.json") -> 1
-        else -> 0
-    }
+    /** 接口分类：0 常规接口源，1 扫描文件夹，2 单文件导入（地址 scheme 标识） */
+    val category: Int get() = com.github.tvbox.osc.util.DirectScriptConfig.categoryOf(url)
+    /** 给用户看的地址：扫描/单文件只露原文件夹/原文件路径 */
+    val displayUrl: String get() = com.github.tvbox.osc.util.DirectScriptConfig.displayUrl(url)
 }
 
 /** 接口配置列表；node 接口与普通接口共用一份列表 */
@@ -62,6 +60,11 @@ class ApiConfigViewModel : ViewModel() {
     }
 
     fun refresh() {
+        // 旧 generated_configs 引用清单迁移到原路径直读地址后清理（幂等）
+        runCatching {
+            com.github.tvbox.osc.util.DirectScriptConfig.migrateLegacy(
+                com.github.tvbox.osc.base.App.getInstance())
+        }
         _activeUrl.value = Hawk.get(HawkConfig.API_URL, "")
         _lines.value = readLines().map {
             ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it)
@@ -265,6 +268,16 @@ class ApiConfigViewModel : ViewModel() {
         useThis: Boolean = true,
         onDone: () -> Unit,
     ) {
+        // 编辑扫描/单文件接口时地址框里是原路径，保存时还原成直读地址；
+        // 改填 http 等普通地址则按常规接口处理
+        val normalizedUrl = if (original != null && original.category > 0 && url.trim().startsWith("/")) {
+            com.github.tvbox.osc.util.DirectScriptConfig.makeUrl(
+                original.category, java.io.File(url.trim()))
+        } else url
+        if (normalizedUrl != url) {
+            save(original, name, normalizedUrl, activity, useThis, onDone)
+            return
+        }
         if (isZipUrl(url)) {
             resolveZipAndSave(original, name, url, activity, useThis, onDone)
             return
@@ -395,8 +408,9 @@ class ApiConfigViewModel : ViewModel() {
             list.remove(line.raw)
             remaining += list
         }
-        // 不留附加物：删接口时清掉它独占的引用清单/压缩包解出的一份
+        // 不留附加物：删接口时清掉 KV 引用清单/压缩包解出的一份
         if (remaining.none { HistoryHelper.getApiLineUrl(it) == line.url }) {
+            com.github.tvbox.osc.util.DirectScriptConfig.unregister(line.url)
             viewModelScope.launch(Dispatchers.IO) { cleanupInterfaceFiles(activity, line.url) }
         }
         if (line.url == _activeUrl.value) {
@@ -429,14 +443,12 @@ class ApiConfigViewModel : ViewModel() {
         runCatching {
             val file = zipLocalFile(url) ?: return
             val external = activity.getExternalFilesDir(null) ?: return
-            val generatedRoot = java.io.File(external, "generated_configs").canonicalFile
             val managedRoot = java.io.File(external, "local_configs").canonicalFile
             var dir = file.canonicalFile.parentFile ?: return
-            // 只删 generated_configs/<id> 或 local_configs/<uuid> 这一层，绝不碰原文件
+            // 只删 local_configs/<uuid> 这一层（压缩包/本地包解出的一份），绝不碰原文件；
+            // 扫描/单文件不落文件，删接口只清 KV 引用清单（见 remove）
             if (dir.parentFile == managedRoot) {
                 runCatching { com.github.tvbox.osc.util.LocalConfigSources.unregister(activity, dir) }
-                dir.deleteRecursively()
-            } else if (dir.parentFile == generatedRoot) {
                 dir.deleteRecursively()
             }
         }

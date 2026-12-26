@@ -124,7 +124,7 @@ fun ModernApiSheet(
                     val selected = line.url == activeUrl
                     ModernCell(
                         title = line.name,
-                        subtitle = hostOf(line.url),
+                        subtitle = if (line.category > 0) line.displayUrl else hostOf(line.url),
                         icon = ModernIcons.Tv,
                         iconTile = if (selected) palette.accent else ModernTileColors.Gray,
                         checked = selected,
