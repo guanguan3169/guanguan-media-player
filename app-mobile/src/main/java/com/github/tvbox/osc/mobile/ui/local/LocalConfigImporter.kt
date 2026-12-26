@@ -233,7 +233,8 @@ class LocalConfigImporter(
 
     /**
      * 外部应用打开/分享进来的文件（微信、QQ 收到的源）：content URI 只是临时
-     * 授权、没有可长期直读的原路径，py/js 必须落一份到应用目录才能长期用。
+     * 授权、没有可长期直读的原路径，py/js 落一份到原版目录
+     * Koreplay/peekpro_sources（还没改名字，先不换目录）才能长期用。
      * 只落这一份必要副本，同名文件重复打开覆盖更新，不累积附加物；
      * 归类到单文件导入分类。json/txt 配置与 zip 压缩包走现有常规导入。
      */
@@ -244,9 +245,12 @@ class LocalConfigImporter(
         val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         return when (ext) {
             "py", "js" -> importIo {
-                val external = context.getExternalFilesDir(null) ?: throw IOException("应用存储不可用")
-                val dir = File(external, "single_sources")
-                makeDirectory(dir)
+                val dir = File(Environment.getExternalStorageDirectory(), "Koreplay/peekpro_sources")
+                try {
+                    makeDirectory(dir)
+                } catch (error: Exception) {
+                    throw IOException("无法写入保存目录 Koreplay/peekpro_sources，请给羊壳开启所有文件访问权限后重试", error)
+                }
                 val target = File(dir, name)
                 // 先写临时文件再改名覆盖，中途失败不毁掉已导入的同名源
                 val staging = File(dir, ".$name.tmp")

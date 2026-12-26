@@ -437,16 +437,6 @@ class ApiConfigViewModel : ViewModel() {
                 runCatching { com.github.tvbox.osc.util.LocalConfigSources.unregister(activity, dir) }
                 dir.deleteRecursively()
             } else if (dir.parentFile == generatedRoot) {
-                // 外部打开落盘的单文件源（single_sources/）随接口一起清，不留附加物；
-                // 直读原文件的扫描/单文件不在此目录，不会被误删
-                val singleRoot = java.io.File(external, "single_sources").canonicalFile
-                runCatching {
-                    val text = file.readText()
-                    Regex("file://([^\"']+)").findAll(text).forEach { match ->
-                        val src = java.io.File(android.net.Uri.decode(match.groupValues[1])).canonicalFile
-                        if (src.parentFile == singleRoot) src.delete()
-                    }
-                }
                 dir.deleteRecursively()
             }
         }
