@@ -334,8 +334,8 @@ class MobilePlayResolverTest {
             )
         }
         val options = MobilePlayResolver.options(backend.config)
-        assertEquals(listOf("默认解析", "JSON", "网页", "直连"), options.map { it.label })
-        assertEquals(listOf("默认", "JSON", "网页", "不解析，直接播原始地址"), options.map { it.detail })
+        assertEquals(listOf("自动解析", "JSON", "网页", "直连"), options.map { it.label })
+        assertEquals(listOf("壳子解析优先", "接口解析 · JSON", "接口解析 · 网页", "不解析，直接播原始地址"), options.map { it.detail })
         assertEquals(MobilePlayResolver.ParseTarget.Direct, options.last().target)
     }
 }

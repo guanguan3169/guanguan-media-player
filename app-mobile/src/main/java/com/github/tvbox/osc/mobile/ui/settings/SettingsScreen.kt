@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
@@ -67,6 +68,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     onEditApi: () -> Unit,
     onLiveConfig: () -> Unit = {},
+    onParseConfig: () -> Unit = {},
     onAbout: () -> Unit,
     onExtensionEntry: (com.github.tvbox.osc.mobile.extension.SettingsEntry) -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
@@ -154,6 +156,7 @@ fun SettingsScreen(
                 ExtensionRows("内容源", before = true)
                 SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
                 SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
+                SettingsRow(icon = Icons.Rounded.TravelExplore, iconColor = SettingsTint.Teal, title = "解析配置", onClick = onParseConfig)
                 SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources, divider = hasTrailing("内容源"))
                 // TMDB 匹配功能保留，仅去掉设置入口（personal.19 设置减法）
                 ExtensionRows("内容源", before = false)

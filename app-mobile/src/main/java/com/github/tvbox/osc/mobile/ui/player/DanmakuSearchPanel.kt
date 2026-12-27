@@ -241,8 +241,21 @@ internal object ShellDanmakuApi {
 internal object DanmakuSearchApi {
 
     /** 用户自建接口（仅 LogVar 型） */
-    fun sources(): List<DanmakuApiSource> =
-        LogvarSources.load().map { DanmakuApiSource(it.id, it.name, it.url) }
+    fun sources(): List<DanmakuApiSource> {
+        val custom = if (DanmakuApi.isCustomEnabled()) {
+            LogvarSources.load().map { DanmakuApiSource(it.id, it.name, it.url) }
+        } else {
+            emptyList()
+        }
+        // 没配自定义接口时用内置弹幕接口兜底，手动搜索也能用
+        return custom.ifEmpty {
+            if (DanmakuApi.isBuiltinEnabled()) {
+                listOf(DanmakuApiSource("builtin", "内置弹幕", DanmakuApi.BUILTIN_API.removeSuffix("/87654321")))
+            } else {
+                emptyList()
+            }
+        }
+    }
 
     /** GET {base}/api/v2/search/anime?keyword=…（dandanplay v2 协议） */
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =

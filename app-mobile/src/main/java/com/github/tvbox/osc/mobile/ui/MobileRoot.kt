@@ -223,7 +223,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, Extension, ShortDramaSources, ThemeSetting, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, ParseConfig, Extension, ShortDramaSources, ThemeSetting, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -1144,6 +1144,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.LiveConfig
                                 },
+                                onParseConfig = {
+                                    navForward = true
+                                    page = Page.ParseConfig
+                                },
                                 onEditApi = {
                                     apiVm.refresh()
                                     navForward = true
@@ -1402,6 +1406,13 @@ fun MobileRoot() {
                         page = Page.Tabs
                     },
                 )
+            }
+
+            Page.ParseConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.ParseConfigScreen(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
             }
 
             Page.Extension -> {

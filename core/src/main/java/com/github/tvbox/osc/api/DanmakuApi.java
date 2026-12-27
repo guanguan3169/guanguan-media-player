@@ -35,6 +35,8 @@ public class DanmakuApi {
     private static final int BUILTIN_MAX_RETRY = 2;
     private static final int EPISODE_QUERY_NUMBER = 0;
     private static final int EPISODE_QUERY_EMPTY = 1;
+    /** 内置弹幕接口兜底（与微光/寻影同款 LogVar 服务），自定义/接口配置优先 */
+    public static final String BUILTIN_API = "https://logvardanmu.konfan.cn/87654321";
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final AtomicInteger searchSeq = new AtomicInteger();
 
@@ -71,11 +73,32 @@ public class DanmakuApi {
         return !TextUtils.isEmpty(custom) && !TextUtils.isEmpty(custom.trim());
     }
 
+    /** 内置弹幕开关（设置→弹幕外观→弹幕来源），默认开 */
+    public static boolean isBuiltinEnabled() {
+        return Hawk.get(HawkConfig.DANMU_BUILTIN, true);
+    }
+
+    public static void setBuiltinEnabled(boolean enabled) {
+        Hawk.put(HawkConfig.DANMU_BUILTIN, enabled);
+    }
+
+    /** 自定义弹幕开关：管自定义弹幕 API 与接口配置自带弹幕地址，默认开 */
+    public static boolean isCustomEnabled() {
+        return Hawk.get(HawkConfig.DANMU_CUSTOM, true);
+    }
+
+    public static void setCustomEnabled(boolean enabled) {
+        Hawk.put(HawkConfig.DANMU_CUSTOM, enabled);
+    }
+
     public static String getDisplayApiUrl() {
-        String custom = Hawk.get(HawkConfig.DANMU_API, "");
-        if (!TextUtils.isEmpty(custom)) return custom.trim();
-        String config = ApiConfig.get().getDanmaku().trim();
-        return TextUtils.isEmpty(config) ? "" : config;
+        if (isCustomEnabled()) {
+            String custom = Hawk.get(HawkConfig.DANMU_API, "");
+            if (!TextUtils.isEmpty(custom)) return custom.trim();
+            String config = ApiConfig.get().getDanmaku().trim();
+            if (!TextUtils.isEmpty(config)) return config;
+        }
+        return isBuiltinEnabled() ? "内置接口" : "";
     }
 
     public static void setCustomApi(String api) {
@@ -210,8 +233,12 @@ public class DanmakuApi {
 
     /** 用户自定义的 LogVar 型弹幕服务根地址；占位符/搜索型接口返回空 */
     public static String getCustomDanmakuBaseUrl() {
-        String custom = Hawk.get(HawkConfig.DANMU_API, "");
-        String url = TextUtils.isEmpty(custom) ? ApiConfig.get().getDanmaku().trim() : custom.trim();
+        String url = "";
+        if (isCustomEnabled()) {
+            String custom = Hawk.get(HawkConfig.DANMU_API, "");
+            url = TextUtils.isEmpty(custom) ? ApiConfig.get().getDanmaku().trim() : custom.trim();
+        }
+        if (TextUtils.isEmpty(url) && isBuiltinEnabled()) url = BUILTIN_API;
         if (TextUtils.isEmpty(url) || hasPlaceholder(url) || isDanmakuSearchApi(url)) return "";
         return normalizeBaseUrl(url);
     }
@@ -445,9 +472,13 @@ public class DanmakuApi {
     }
 
     private static String getApiUrl() {
-        String custom = Hawk.get(HawkConfig.DANMU_API, "");
-        if (!TextUtils.isEmpty(custom)) return custom.trim();
-        return ApiConfig.get().getDanmaku().trim();
+        if (isCustomEnabled()) {
+            String custom = Hawk.get(HawkConfig.DANMU_API, "");
+            if (!TextUtils.isEmpty(custom)) return custom.trim();
+            String config = ApiConfig.get().getDanmaku().trim();
+            if (!TextUtils.isEmpty(config)) return config;
+        }
+        return isBuiltinEnabled() ? BUILTIN_API : "";
     }
 
     private static boolean hasPlaceholder(String apiUrl) {

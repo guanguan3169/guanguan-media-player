@@ -2,6 +2,8 @@ package com.github.tvbox.osc.mobile.data.push
 
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
+import com.github.tvbox.osc.mobile.data.parse.ParsePriority
+import com.github.tvbox.osc.mobile.data.parse.ShellParseStore
 import com.github.tvbox.osc.mobile.data.playHeaders
 import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.OkGoHelper
@@ -34,12 +36,12 @@ object MobilePlayResolver {
     internal sealed interface ParseTarget {
         data object Direct : ParseTarget
         data object Default : ParseTarget
-        data class Named(val name: String) : ParseTarget
+        data class Named(val name: String, val shell: Boolean = false) : ParseTarget
     }
 
     internal data class ParseOption(val label: String, val target: ParseTarget, val detail: String = "")
 
-    internal data class Parser(val name: String = "", val url: String = "", val type: Int = 0, val ext: String = "", val click: String = "") {
+    internal data class Parser(val name: String = "", val url: String = "", val type: Int = 0, val ext: String = "", val click: String = "", val shell: Boolean = false) {
         fun headers(): Map<String, String> = jsonObject(ext)?.let(::resultHeaders).orEmpty()
         fun matchesFlag(flag: String): Boolean = jsonObject(ext)?.optJSONArray("flag")?.let { flags ->
             (0 until flags.length()).any { flags.optString(it) == flag }
@@ -63,7 +65,22 @@ object MobilePlayResolver {
         val parsers: List<Parser> = emptyList(),
         val defaultParser: Parser? = null,
         val vipFlags: List<String> = emptyList(),
-    )
+        /** 壳子自带解析（设置→解析配置），已按开关过滤 */
+        val shellParsers: List<Parser> = emptyList(),
+        val priority: ParsePriority = ParsePriority.SHELL_FIRST,
+    ) {
+        /** 自动调用队列：壳子解析与接口解析按优先级合并；超级解析（type 4 聚合）不进队列避免重复试 */
+        fun queue(): List<Parser> {
+            val config = parsers.filter { it.type != 4 }.ifEmpty {
+                listOfNotNull(defaultParser?.takeIf { it.type != 4 })
+            }
+            return when (priority) {
+                ParsePriority.SHELL_FIRST -> shellParsers + config
+                ParsePriority.CONFIG_FIRST -> config + shellParsers
+                ParsePriority.SHELL_ONLY -> shellParsers
+            }
+        }
+    }
 
     internal interface Backend {
         fun configuration(): Configuration
@@ -116,15 +133,27 @@ object MobilePlayResolver {
         val resolved = if (!parse && !jx && !url.startsWith("video://") && !playUrl.startsWith("json:") && !playUrl.startsWith("parse:")) {
             Result(normalizeUrl(playUrl + input, backend), playbackHeaders, false)
         } else {
-            val parser = when {
-                playUrl.startsWith("json:") -> Parser(url = playUrl.removePrefix("json:"), type = 1)
-                playUrl.startsWith("parse:") -> configuration.parsers.firstOrNull { it.name == playUrl.removePrefix("parse:") }
-                    ?: throw IOException("未找到指定解析器：${playUrl.removePrefix("parse:")}")
-                userJxList -> configuration.defaultParser ?: Parser()
-                else -> Parser(url = playUrl)
-            }
-            resolveParser(parser, input, playbackHeaders, sourceKey, effectiveFlag,
-                response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend, allowInteractiveChallenge).copy(switchable = userJxList)
+            when {
+                playUrl.startsWith("json:") -> {
+                    val parser = Parser(url = playUrl.removePrefix("json:"), type = 1)
+                    resolveParser(parser, input, playbackHeaders, sourceKey, effectiveFlag,
+                        response.optString("click"), timeoutMs, configuration, backend, allowInteractiveChallenge)
+                }
+                playUrl.startsWith("parse:") -> {
+                    val name = playUrl.removePrefix("parse:")
+                    val parser = (configuration.shellParsers + configuration.parsers).firstOrNull { it.name == name }
+                        ?: throw IOException("未找到指定解析器：$name")
+                    resolveParser(parser, input, playbackHeaders, sourceKey, effectiveFlag,
+                        response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend, allowInteractiveChallenge)
+                }
+                userJxList -> resolveQueue(input, playbackHeaders, sourceKey, effectiveFlag,
+                    response.optString("click"), timeoutMs, configuration, backend, allowInteractiveChallenge)
+                else -> {
+                    val parser = Parser(url = playUrl)
+                    resolveParser(parser, input, playbackHeaders, sourceKey, effectiveFlag,
+                        response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend, allowInteractiveChallenge)
+                }
+            }.copy(switchable = userJxList)
         }
         val format = mergeHeaders(resultHeaders(response), headers).filterKeys { it.equals("TVBox-Format", true) }
         return resolved.copy(headers = mergeHeaders(format, resolved.headers))
@@ -156,25 +185,65 @@ object MobilePlayResolver {
         val input = normalizeUrl(pageUrl, backend)
         if (input.isBlank()) throw IOException("没有可解析的地址")
         if (target == ParseTarget.Direct) return Result(input, headers, false, switchable = true)
-        val parser = when (target) {
-            is ParseTarget.Named -> configuration.parsers.firstOrNull { it.name == target.name }
-                ?: throw IOException("未找到指定解析器：${target.name}")
-            else -> configuration.defaultParser ?: Parser()
+        if (target == ParseTarget.Default) {
+            return resolveQueue(input, headers, sourceKey, flag, click, timeoutMs, configuration, backend)
+                .copy(switchable = true)
         }
+        val named = target as ParseTarget.Named
+        val pool = if (named.shell) configuration.shellParsers else configuration.parsers
+        val parser = pool.firstOrNull { it.name == named.name }
+            ?: throw IOException("未找到指定解析器：${named.name}")
         return resolveParser(parser, input, headers, sourceKey, flag, click.ifBlank { parser.click },
             timeoutMs, configuration, backend).copy(switchable = true)
     }
 
-    /** 换解析面板的选项：默认解析 → 接口配置的解析器 → 直连 */
+    /** 换解析面板的选项：自动（按优先级队列）→ 壳子解析 → 接口解析 → 直连 */
     internal fun options(configuration: Configuration = RuntimeBackend.configuration()): List<ParseOption> = buildList {
-        add(ParseOption("默认解析", ParseTarget.Default, configuration.defaultParser?.name.orEmpty().ifBlank { "接口默认" }))
+        add(ParseOption("自动解析", ParseTarget.Default, configuration.priority.label))
         val seen = HashSet<String>()
-        configuration.parsers.forEach { parser ->
+        configuration.queue().forEach { parser ->
             val name = parser.name.ifBlank { return@forEach }
-            if (!seen.add(name)) return@forEach
-            add(ParseOption(name, ParseTarget.Named(name), parser.typeLabel()))
+            if (!seen.add((if (parser.shell) "shell:" else "config:") + name)) return@forEach
+            add(
+                ParseOption(
+                    name,
+                    ParseTarget.Named(name, parser.shell),
+                    (if (parser.shell) "壳子解析" else "接口解析") + " · " + parser.typeLabel(),
+                ),
+            )
         }
         add(ParseOption("直连", ParseTarget.Direct, "不解析，直接播原始地址"))
+    }
+
+    /** 按队列顺序挨个试解析，失败换下一个；队列为空时退回直接嗅探页面（原默认行为） */
+    private suspend fun resolveQueue(
+        input: String,
+        headers: Map<String, String>,
+        sourceKey: String,
+        flag: String,
+        click: String,
+        timeoutMs: Long,
+        configuration: Configuration,
+        backend: Backend,
+        allowInteractiveChallenge: Boolean = true,
+    ): Result {
+        val queue = configuration.queue()
+        if (queue.isEmpty()) {
+            return resolveParser(Parser(), input, headers, sourceKey, flag, click,
+                timeoutMs, configuration, backend, allowInteractiveChallenge)
+        }
+        var failure: Throwable? = null
+        for (parser in queue) {
+            try {
+                return resolveParser(parser, input, headers, sourceKey, flag,
+                    click.ifBlank { parser.click }, timeoutMs, configuration, backend, allowInteractiveChallenge)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failure = error
+            }
+        }
+        throw IOException("所有解析均未找到播放地址（共试 ${queue.size} 条）", failure)
     }
 
     private suspend fun resolveParser(
@@ -318,7 +387,15 @@ object MobilePlayResolver {
         override fun configuration(): Configuration {
             fun com.github.tvbox.osc.bean.ParseBean.snapshot() = Parser(name.orEmpty(), url.orEmpty(), type, ext.orEmpty(), click.orEmpty())
             val api = ApiConfig.get()
-            return Configuration(api.parseBeanList.orEmpty().map { it.snapshot() }, api.defaultParse?.snapshot(), api.vipParseFlags.orEmpty().toList())
+            val shell = ShellParseStore.load().filter { it.enabled }
+                .map { Parser(it.name, it.url, it.type, shell = true) }
+            return Configuration(
+                api.parseBeanList.orEmpty().map { it.snapshot() },
+                api.defaultParse?.snapshot(),
+                api.vipParseFlags.orEmpty().toList(),
+                shellParsers = shell,
+                priority = ShellParseStore.priority,
+            )
         }
 
         override fun proxyUrl(url: String): String = DefaultConfig.checkReplaceProxy(url)

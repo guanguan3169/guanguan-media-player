@@ -1,44 +1,31 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Api
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStyleEditor
-import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuEffectsSettings
 import com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import com.orhanobut.hawk.Hawk
 
-/** 设置 → 弹幕外观：配色、色池、渐变、字体；正在播放的弹幕下次重绘时生效。下方是壳子弹幕服务地址 */
+/** 设置 → 弹幕外观：配色、色池、渐变、字体；下方弹幕来源三项（personal.34 简化） */
 @Composable
 fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
     val state = rememberDanmakuStyleState()
@@ -53,92 +40,99 @@ fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
                 DanmakuStyleEditor(state, showReset = false)
             }
         }
-        SettingsGroup("特效弹幕", footer = "特效就是普通的滚动弹幕，只是多了层皮肤：轨道、字号、速度和透明度都跟其他弹幕一致，按条数抽取。徽章用详情页已经缓存的演员头像。") {
-            SettingsBlock(divider = false) {
-                DanmakuEffectsSettings(showReset = true)
-            }
-        }
-        DanmakuShellGroup()
-        LogvarSourceManager()
+        DanmakuSourceGroup()
     }
 }
 
-/** 壳子弹幕地址：离开页面时自动保存，「测试连接」前也先保存 */
+/**
+ * 弹幕来源三项：内置弹幕（开箱自动匹配）/ 自定义弹幕（自定义 API 与接口自带地址）/
+ * 自定义弹幕 API（填地址，留空用内置接口）。旧特效弹幕、壳子弹幕、LogVar 地址列表已去掉。
+ */
 @Composable
-private fun DanmakuShellGroup() {
+private fun DanmakuSourceGroup() {
+    var builtin by remember { mutableStateOf(DanmakuApi.isBuiltinEnabled()) }
+    var custom by remember { mutableStateOf(DanmakuApi.isCustomEnabled()) }
+    var customApi by remember { mutableStateOf(Hawk.get<String?>("danmu_api", null).orEmpty().trim()) }
+    var editingApi by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val scheme = MaterialTheme.colorScheme
-    var value by rememberSaveable { mutableStateOf(DanmakuServiceConfig.danmakuShellBase) }
-    var testing by remember { mutableStateOf(false) }
-    val latest by rememberUpdatedState(value)
 
-    fun save(): Boolean {
-        val text = latest.trim()
-        if (text.isNotEmpty() && !text.startsWith("http://") && !text.startsWith("https://")) {
-            Toast.makeText(context, "服务地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
-            return false
-        }
-        DanmakuServiceConfig.danmakuShellBase = text
-        return true
-    }
-    DisposableEffect(Unit) { onDispose { save() } }
-
-    SettingsGroup("壳子弹幕（作者非公开版）", footer = "仅适用于作者非公开版的弹幕服务，不兼容 LogVar。LogVar 地址请在下方「LogVar 弹幕地址」中添加。留空表示不启用此服务。") {
-        SettingsRow(
-            title = "壳子弹幕地址",
-            subtitle = "作者非公开版专用，此处不填写 LogVar 地址",
+    SettingsGroup("弹幕来源") {
+        SettingsSwitchRow(
+            title = "内置弹幕",
+            subtitle = "内置弹幕接口，播放时自动匹配，不用自己配置",
             icon = Icons.Rounded.Subtitles,
-            iconColor = SettingsTint.Pink,
-            trailing = {
-                if (value.isNotBlank()) SettingsBadge("已填写") else SettingsBadge("未配置", color = scheme.onSurfaceVariant)
+            iconColor = SettingsTint.Purple,
+            checked = builtin,
+            onCheckedChange = {
+                builtin = it
+                DanmakuApi.setBuiltinEnabled(it)
             },
         )
-        SettingsBlock(divider = false) {
-            SettingsTextField(
-                value = value,
-                onValueChange = { value = it },
-                placeholder = "http://",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = settingsAccent())
-                    Spacer(Modifier.width(8.dp))
-                    Text("测试中…", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                } else {
-                    SettingsTopAction("测试连接", enabled = value.isNotBlank(), onClick = {
-                        if (save()) {
-                            testing = true
-                            scope.launch {
-                                val ok = pingShell(DanmakuServiceConfig.danmakuShellBase)
-                                testing = false
-                                Toast.makeText(context, if (ok) "壳子弹幕服务连接正常" else "壳子弹幕服务连接失败", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    })
-                }
-            }
-        }
+        SettingsSwitchRow(
+            title = "自定义弹幕",
+            subtitle = "使用下方自定义弹幕 API，或接口配置自带的弹幕地址；关掉后只走内置弹幕",
+            icon = Icons.Rounded.Subtitles,
+            iconColor = SettingsTint.Blue,
+            checked = custom,
+            onCheckedChange = {
+                custom = it
+                DanmakuApi.setCustomEnabled(it)
+            },
+        )
+        SettingsRow(
+            title = "自定义弹幕 API",
+            subtitle = "自定义弹幕搜索接口，留空使用内置接口",
+            icon = Icons.Rounded.Api,
+            iconColor = SettingsTint.Indigo,
+            value = customApi.ifBlank { "内置接口" },
+            divider = false,
+            onClick = { editingApi = true },
+        )
     }
-}
 
-/** 壳子弹幕没有 /health，直接探测一次搜索请求，HTTP 通即算可用 */
-private suspend fun pingShell(base: String): Boolean = withContext(Dispatchers.IO) {
-    if (base.isBlank()) return@withContext false
-    try {
-        val connection = URL("${base.trimEnd('/')}/search?source=爱&key=test").openConnection() as HttpURLConnection
-        connection.connectTimeout = 5000
-        connection.readTimeout = 5000
-        connection.requestMethod = "GET"
-        val ok = connection.responseCode in 200..499
-        connection.disconnect()
-        ok
-    } catch (e: Exception) {
-        false
+    if (editingApi) {
+        var text by remember { mutableStateOf(customApi) }
+        AlertDialog(
+            onDismissRequest = { editingApi = false },
+            title = { Text("自定义弹幕 API") },
+            text = {
+                Column {
+                    SettingsTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        placeholder = "https://…（留空用内置接口）",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "填弹幕服务的根地址即可。保存后自动匹配优先用它，留空恢复内置接口。",
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = text.trim().trimEnd('/')
+                    if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+                        Toast.makeText(context, "弹幕 API 地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    customApi = clean
+                    DanmakuApi.setCustomApi(clean)
+                    // 手动搜弹幕的源列表同步成这一条，留空则回内置
+                    if (clean.isEmpty()) {
+                        LogvarSources.save(emptyList())
+                    } else {
+                        LogvarSources.normalizeUrl(clean)?.let { normalized ->
+                            LogvarSources.save(listOf(LogvarSource("custom", "自定义接口", normalized)))
+                        }
+                    }
+                    editingApi = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingApi = false }) { Text("取消") }
+            },
+        )
     }
 }

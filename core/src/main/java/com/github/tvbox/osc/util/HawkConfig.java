@@ -87,6 +87,8 @@ public class HawkConfig {
     public static final String DANMU_EFFECT_CANDY = "danmu_effect_candy";
     public static final String DANMU_EFFECT_SWORD = "danmu_effect_sword";
     public static final String DANMU_API = "danmu_api";
+    public static final String DANMU_BUILTIN = "danmu_builtin";
+    public static final String DANMU_CUSTOM = "danmu_custom";
     /** 弹幕渲染引擎：0 = 逐帧引擎（默认），1 = 旧引擎 DFM */
     public static final String DANMU_ENGINE = "danmu_engine";
     /** 问题排查：是否把调试链路（接口/爬虫源解析过程）同时写入本机日志文件；崩溃日志始终记录，不受此项控制 */

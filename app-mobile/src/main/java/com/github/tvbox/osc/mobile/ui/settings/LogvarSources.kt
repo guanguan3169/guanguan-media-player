@@ -15,7 +15,7 @@ internal object LogvarSources {
 
     fun load(): List<LogvarSource> = decode(
         Hawk.get<String?>(KEY, null),
-        DanmakuApi.getCustomDanmakuBaseUrl(),
+        Hawk.get<String?>("danmu_api", null).orEmpty(),
     )
 
     fun save(sources: List<LogvarSource>) {

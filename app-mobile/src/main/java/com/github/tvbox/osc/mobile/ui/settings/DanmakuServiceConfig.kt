@@ -1,22 +1,13 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
-import com.orhanobut.hawk.Hawk
-
 /**
- * 壳子弹幕服务地址（设置页 → 弹幕外观），配置键为 danmaku_shell_base。
- * 以前放在「高级配置」里，迁移后已填的地址不受影响。
+ * 旧「壳子弹幕（作者非公开版）」地址已停用（personal.34 弹幕设置简化）：
+ * 不再展示、不再使用，旧数据留在 Hawk 里不读。保留空壳让播放器搜索面板的旧分支自然关闭。
  */
 object DanmakuServiceConfig {
-
-    private const val KEY_DANMAKU_SHELL_BASE = "danmaku_shell_base"
-
-    /** 壳子弹幕服务地址（弹幕搜索 /detail /dm） */
     var danmakuShellBase: String
-        get() = Hawk.get(KEY_DANMAKU_SHELL_BASE, "").trim()
-        set(value) {
-            val normalized = value.trim().trimEnd('/')
-            if (normalized.isEmpty()) Hawk.delete(KEY_DANMAKU_SHELL_BASE) else Hawk.put(KEY_DANMAKU_SHELL_BASE, normalized)
-        }
+        get() = ""
+        set(@Suppress("UNUSED_PARAMETER") value) {}
 
-    val danmakuShellAvailable: Boolean get() = danmakuShellBase.isNotEmpty()
+    val danmakuShellAvailable: Boolean get() = false
 }
