@@ -92,7 +92,6 @@ fun lastError(): String? = loadError
 
 @Synchronized
 private fun ensureLoaded() {
-if (ctx!= null || loadError!= null) return
 val context = appContext
 if (context == null) {
 loadError = "引擎未初始化"
@@ -101,6 +100,14 @@ return
 val latch = CountDownLatch(1)
 executor.execute {
 try {
+// executor 线程若曾因异常被替换，旧 ctx 绑死旧线程不可用，丢弃重建
+val existing = ctx
+if (existing != null && existing.currentThreadId != Thread.currentThread().id) {
+Log.w(TAG, "engine thread changed, rebuilding context")
+ctx = null
+loadError = null
+}
+if (ctx == null && loadError == null) {
 val context2 = QuickJSContext.create()
 ctx = context2
 context2.setConsole(object: QuickJSContext.Console {
@@ -113,9 +120,12 @@ bindHost(context2)
 context2.evaluate(HOST_SHIM)
 val script = context.assets.open("logvar/logvar.js").bufferedReader(Charsets.UTF_8).readText()
 context2.evaluate(script)
+val kind = context2.evaluate("typeof searchDanmu")?.toString()
+if (kind != "function") throw IOException("searchDanmu 未定义（typeof=$kind）")
 Log.i(TAG, "logvar engine loaded, ${script.length} chars")
+}
 } catch (t: Throwable) {
-loadError = "引擎加载失败：${t.message}"
+loadError = "引擎加载失败：${t.javaClass.simpleName}: ${t.message}"
 Log.e(TAG, "load failed", t)
 runCatching { ctx?.destroy()}
 ctx = null
@@ -123,7 +133,9 @@ ctx = null
 latch.countDown()
 }
 }
-latch.await(30, TimeUnit.SECONDS)
+if (!latch.await(30, TimeUnit.SECONDS) && ctx == null && loadError == null) {
+loadError = "引擎加载超时（30秒）"
+}
 }
 
 private fun bindHost(context: QuickJSContext) {
@@ -160,7 +172,7 @@ return null
 context.setProperty(global, "setTimeout", object: JSCallFunction {
 override fun call(vararg args: Any?): Any? {
 val func = args.getOrNull(0) as? JSFunction?: return 0
-val delay = (args.getOrNull(1) as? Number)?.toLong()?: 0L
+val delay = (args.getOrNull(1) as? Number)?.toLong() ?: args.getOrNull(1)?.toString()?.toDoubleOrNull()?.toLong() ?: 0L
 func.hold()
 val id = timerSeq.incrementAndGet()
 val task = object: TimerTask() {
@@ -179,7 +191,7 @@ return id
 })
 context.setProperty(global, "clearTimeout", object: JSCallFunction {
 override fun call(vararg args: Any?): Any? {
-val id = (args.getOrNull(0) as? Number)?.toInt()?: return null
+val id = (args.getOrNull(0) as? Number)?.toInt() ?: args.getOrNull(0)?.toString()?.toDoubleOrNull()?.toInt() ?: return null
 synchronized(timerTasks) { timerTasks.remove(id)}?.cancel()
 return null
 }
@@ -205,7 +217,19 @@ runCatching { reject?.release()}
 }
 try {
 val options = runCatching { JSONObject(optionsJson)}.getOrNull()?: JSONObject()
-val builder = Request.Builder().url(url)
+var finalUrl = url
+val params = options.optJSONObject("params")
+if (params != null && params.length() > 0) {
+val pairs = mutableListOf<String>()
+val pkeys = params.keys()
+while (pkeys.hasNext()) {
+val k = pkeys.next()
+pairs += java.net.URLEncoder.encode(k, "UTF-8") + "=" +
+java.net.URLEncoder.encode(params.optString(k), "UTF-8")
+}
+finalUrl += (if (finalUrl.contains('?')) "&" else "?") + pairs.joinToString("&")
+}
+val builder = Request.Builder().url(sanitizeUrl(finalUrl))
 val headers = options.optJSONObject("headers")
 if (headers!= null) {
 val keys = headers.keys()
@@ -253,9 +277,9 @@ headersJson.put(name.lowercase(), response.header(name)?: "")
 }
 result.put("headers", headersJson)
 executor.execute {
-val context = ctx
-if (context!= null && resolve!= null) {
-runCatching { resolve.call(context.parse(result.toString()))}
+if (resolve!= null) {
+runCatching { resolve.call(result.toString())}
+.onFailure { Log.w(TAG, "http resolve failed: ${it.message}") }
 }
 runCatching { resolve?.release()}
 runCatching { reject?.release()}
@@ -267,6 +291,21 @@ fail(t.message?: "请求失败")
 }
 }
 
+/** OkHttp 对空格/竖线/花括号等字符直接抛错，逐字百分号编码救回（中文 query 同样编码） */
+private fun sanitizeUrl(url: String): String {
+val sb = StringBuilder()
+for (ch in url) {
+if (ch.code > 127 || ch == ' ' || ch == '|' || ch == '{' || ch == '}' || ch == '"' || ch == '<' || ch == '>' || ch == '\\' || ch == '^' || ch == '`') {
+for (b in ch.toString().toByteArray(Charsets.UTF_8)) {
+sb.append('%').append(String.format("%02X", b.toInt() and 0xFF))
+}
+} else {
+sb.append(ch)
+}
+}
+return sb.toString()
+}
+
 /** 调用引擎函数并等 Promise 结果，返回 JSON 字符串；失败抛异常带原因 */
 private fun callEngine(name: String, params: JSONObject, timeoutSeconds: Long = 90): String {
 ensureLoaded()
@@ -276,74 +315,34 @@ var resultJson: String? = null
 var error: String? = null
 executor.execute {
 try {
-val function = context.globalObject.getJSFunction(name)
-?: throw IOException("引擎缺少 $name")
-val value = try {
-function.call(context.parse(params.toString()))
-} finally {
-function.release()
-}
-if (value is JSObject) {
-val then = value.getJSFunction("then")
-if (then == null) {
-resultJson = value.stringify()
-latch.countDown()
-} else {
+val function = context.globalObject.getJSFunction("__callEngine")
+?: throw IOException("引擎桥缺少 __callEngine")
 val onOk = object: JSCallFunction {
 override fun call(vararg args: Any?): Any? {
-val v = args.getOrNull(0)
-resultJson = when (v) {
-is JSObject -> runCatching { v.stringify()}.getOrNull()
-null -> "null"
-else -> JSONObject.quote(v.toString())
-}
+resultJson = args.getOrNull(0)?.toString() ?: "null"
 latch.countDown()
 return null
 }
 }
 val onErr = object: JSCallFunction {
 override fun call(vararg args: Any?): Any? {
-val v = args.getOrNull(0)
-error = when (v) {
-is JSObject -> runCatching {
-JSONObject(v.stringify()).optString("message").ifBlank { v.stringify()}
-}.getOrNull()?: "引擎错误"
-null -> "引擎错误"
-else -> v.toString()
-}
+error = args.getOrNull(0)?.toString()?.ifBlank { null } ?: "引擎错误"
 latch.countDown()
 return null
 }
 }
 try {
-then.call(onOk)
+function.call(name, params.toString(), onOk, onErr)
 } finally {
-then.release()
-}
-val catchFn = value.getJSFunction("catch")
-if (catchFn!= null) {
-try {
-catchFn.call(onErr)
-} finally {
-catchFn.release()
-}
-}
-}
-} else {
-resultJson = when (value) {
-null -> "null"
-is String -> JSONObject.quote(value)
-else -> value.toString()
-}
-latch.countDown()
+function.release()
 }
 } catch (t: Throwable) {
-error = t.message?: t.toString()
+error = "${t.javaClass.simpleName}: ${t.message}"
 latch.countDown()
 }
 }
 if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
-throw IOException("本地引擎超时（${timeoutSeconds}秒）")
+throw IOException("本地引擎超时（${timeoutSeconds}秒，$name）")
 }
 error?.let { throw IOException(it)}
 return resultJson?: "null"
@@ -525,18 +524,45 @@ return null
 }
 
 private const val HOST_SHIM = """
+function __normalizeOptions(options) {
+var o = options || {};
+var headers = {};
+var h = o.headers;
+if (h) {
+if (typeof h.forEach === 'function') { h.forEach(function(v, k) { headers[k] = v; }); }
+else { for (var k in h) headers[k] = h[k]; }
+}
+var out = { headers: headers };
+if (o.timeout != null) out.timeout = o.timeout;
+if (o.allow_redirects != null) out.allow_redirects = o.allow_redirects;
+if (o.params != null) out.params = o.params;
+return out;
+}
+function __bodyText(body, options) {
+if (body == null) return '';
+if (typeof body === 'string') return body;
+var ct = '';
+var h = (options && options.headers) || {};
+for (var k in h) { if (k.toLowerCase() === 'content-type') ct = String(h[k]); }
+if (ct.indexOf('application/x-www-form-urlencoded') >= 0) {
+var pairs = [];
+for (var key in body) pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(body[key] == null ? '' : body[key]));
+return pairs.join('&');
+}
+return JSON.stringify(body);
+}
 var Widget = {
 http: {
 get: function(url, options) {
 return new Promise(function(resolve, reject) {
-__hostHttp('GET', String(url), JSON.stringify(options || {}), '', resolve, reject);
+__hostHttp('GET', String(url), JSON.stringify(__normalizeOptions(options)), '',
+function(text) { try { resolve(JSON.parse(text)); } catch (e) { reject(e); } }, reject);
 });
 },
 post: function(url, body, options) {
 return new Promise(function(resolve, reject) {
-__hostHttp('POST', String(url), JSON.stringify(options || {}),
-typeof body === 'string'? body: JSON.stringify(body == null? '': body),
-resolve, reject);
+__hostHttp('POST', String(url), JSON.stringify(__normalizeOptions(options)), __bodyText(body, options),
+function(text) { try { resolve(JSON.parse(text)); } catch (e) { reject(e); } }, reject);
 });
 }
 },
@@ -545,5 +571,60 @@ get: function(key) { return __hostStorageGet(String(key));},
 set: function(key, value) { __hostStorageSet(String(key), value == null? null: String(value));}
 }
 };
+function __callEngine(name, paramsJson, onOk, onErr) {
+try {
+var fn = globalThis[name];
+if (typeof fn !== 'function') throw new Error('引擎缺少 ' + name);
+var value = fn(JSON.parse(paramsJson));
+Promise.resolve(value).then(
+function(v) { onOk(JSON.stringify(v === undefined ? null : v)); },
+function(e) { onErr(String((e && (e.stack || e.message)) || e)); });
+} catch (e) {
+onErr(String((e && (e.stack || e.message)) || e));
+}
+}
+if (typeof globalThis.TextEncoder === 'undefined') {
+globalThis.TextEncoder = class TextEncoder {
+encode(text) {
+var s = unescape(encodeURIComponent(String(text)));
+var out = new Uint8Array(s.length);
+for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255;
+return out;
+}
+};
+}
+if (typeof globalThis.TextDecoder === 'undefined') {
+globalThis.TextDecoder = class TextDecoder {
+decode(bytes) {
+var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+var s = '';
+for (var i = 0; i < view.length; i++) s += String.fromCharCode(view[i]);
+try { return decodeURIComponent(escape(s)); } catch (e) { return s; }
+}
+};
+}
+if (typeof globalThis.btoa === 'undefined') {
+globalThis.btoa = function(text) {
+var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var s = String(text), out = '';
+for (var i = 0; i < s.length; i += 3) {
+var a = s.charCodeAt(i), b = i + 1 < s.length ? s.charCodeAt(i + 1) : 0, c = i + 2 < s.length ? s.charCodeAt(i + 2) : 0;
+out += chars[a >> 2] + chars[((a & 3) << 4) | (b >> 4)] +
+(i + 1 < s.length ? chars[((b & 15) << 2) | (c >> 6)] : '=') +
+(i + 2 < s.length ? chars[c & 63] : '=');
+}
+return out;
+};
+}
+if (typeof globalThis.structuredClone === 'undefined') {
+globalThis.structuredClone = function(value) { return JSON.parse(JSON.stringify(value)); };
+}
+if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') {
+globalThis.crypto = globalThis.crypto || {};
+globalThis.crypto.getRandomValues = function(array) {
+for (var i = 0; i < array.length; i++) array[i] = Math.floor(Math.random() * 256);
+return array;
+};
+}
 """
 }

@@ -1381,13 +1381,17 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             ioScope.launch {
                 val showName = captured.title.substringBefore(" · ").trim()
                 val episodeName = captured.title.substringAfter(" · ", "").trim()
+                var localError: String? = null
                 val xml = runCatching { LogvarDanmakuEngine.autoMatch(showName, episodeName) }
-                    .onFailure { android.util.Log.w("DanmakuAuto", "local engine failed: ${it.message}") }
+                    .onFailure {
+                        localError = it.message
+                        android.util.Log.w("DanmakuAuto", "local engine failed: ${it.message}")
+                    }
                     .getOrNull()
                 main.post {
                     if (this@PlayerSession.request !== captured) return@post
                     if (!xml.isNullOrBlank()) useAutoMatchedDanmaku(xml)
-                    else autoMatchRemoteDanmaku(captured, matchKey)
+                    else autoMatchRemoteDanmaku(captured, matchKey, localError)
                 }
             }
             return
@@ -1395,7 +1399,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         autoMatchRemoteDanmaku(captured, matchKey)
     }
 
-    private fun autoMatchRemoteDanmaku(captured: PlayRequest, matchKey: String) {
+    private fun autoMatchRemoteDanmaku(captured: PlayRequest, matchKey: String, localError: String? = null) {
         if (!DanmakuApi.canSearch()) {
             val reason = if (!DanmuHelper.isOpen()) "弹幕开关已关闭" else "内置/自定义弹幕均未启用"
             danmakuStatus = reason
@@ -1425,7 +1429,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             }
 
             override fun onNotFound(reason: String) {
-                danmakuStatus = if (reason.isBlank()) "未找到匹配的弹幕" else "未找到匹配的弹幕（$reason）"
+                val local = localError?.take(80)?.let { "；本地引擎：$it" } ?: ""
+                danmakuStatus = if (reason.isBlank()) "未找到匹配的弹幕$local" else "未找到匹配的弹幕（$reason$local）"
                 showAutoMatchToastOnce(matchKey, danmakuStatus)
             }
         })
