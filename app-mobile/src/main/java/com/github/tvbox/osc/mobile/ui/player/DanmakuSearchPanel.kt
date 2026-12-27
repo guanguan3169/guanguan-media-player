@@ -266,25 +266,31 @@ internal object DanmakuSearchApi {
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
         withContext(Dispatchers.IO) {
             val urls = if (source.id == "builtin") DanmakuApi.BUILTIN_MIRRORS.toList() else listOf(source.url)
-            var lastError: Exception? = null
-            var searchedOk = false
-            for (apiUrl in urls) {
-                try {
-                    val items = searchOnce(source, apiUrl, keyword)
-                    searchedOk = true
-                    if (items.isNotEmpty()) return@withContext items
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                }
+            // personal.42: 并行竞速，慢接口（响应 10 秒+）不再串行拖住后面的；
+            // 全失败逐条写清哪条地址什么错误
+            val outcomes = coroutineScope {
+                urls.map { apiUrl ->
+                    async {
+                        try {
+                            Result.success(searchOnce(source, apiUrl, keyword))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                    }
+                }.awaitAll()
             }
-            if (!searchedOk && lastError != null) {
-                if (urls.size > 1) throw IOException("试了${urls.size}个接口均失败：${lastError.message}")
-                throw lastError
+            outcomes.firstOrNull { it.getOrNull()?.isNotEmpty() == true }?.let { return@withContext it.getOrThrow() }
+            if (outcomes.any { it.isSuccess }) return@withContext emptyList()
+            val errors = urls.zip(outcomes).joinToString("；") { (apiUrl, outcome) ->
+                "${hostOf(apiUrl)}：${outcome.exceptionOrNull()?.message ?: "未知错误"}"
             }
-            emptyList()
+            throw IOException(if (urls.size > 1) "试了${urls.size}个接口均失败：$errors" else errors)
         }
+
+    private fun hostOf(url: String): String =
+        runCatching { java.net.URL(url).host }.getOrNull()?.ifBlank { url } ?: url
 
     private suspend fun searchOnce(source: DanmakuApiSource, apiUrl: String, keyword: String): List<DanmakuSearchItem> {
         val url = "${baseOf(apiUrl)}/api/v2/search/anime?keyword=${encode(keyword)}"

@@ -1381,13 +1381,14 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             return
         }
         danmakuStatus = "弹幕匹配中…"
-        // 看门狗：30 秒无结果必提示，不再静默（personal.39 镜像串行最坏数分钟无提示）
+        // 看门狗：60 秒无结果必提示，不再静默（personal.42 单请求超时放宽 15 秒，
+        // 慢接口整条链 episodes+comment 可能 20 秒+，30 秒看门狗会误报超时）
         main.postDelayed({
             if (this@PlayerSession.request === captured && autoMatchKey == matchKey && !hasDanmaku) {
                 danmakuStatus = "弹幕匹配超时（接口无响应）"
                 showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕（匹配超时，接口无响应）")
             }
-        }, 30_000L)
+        }, 60_000L)
         val showName = captured.title.substringBefore(" · ").trim()
         DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {

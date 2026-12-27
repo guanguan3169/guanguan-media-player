@@ -31,7 +31,9 @@ import okhttp3.Response;
 
 public class DanmakuApi {
     private static final String TAG = DanmakuApi.class.getSimpleName();
-    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(6);
+    // personal.42: 6 秒太短——newbox 自带两条自定义接口实测响应 9.5~11 秒，
+    // 还没回包就被掐成 timeout；放宽到 15 秒（竞速并行，慢接口不拖快接口）
+    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(15);
     private static final int BUILTIN_MAX_RETRY = 2;
     private static final int EPISODE_QUERY_FULL = 0;
     private static final int EPISODE_QUERY_NUMBER = 1;
@@ -185,7 +187,7 @@ public class DanmakuApi {
                 notifySearchListError(callback, seq, "弹幕搜索接口为空");
                 return;
             }
-            searchBuiltinList(candidates, 0, name, callback, seq, "");
+            searchBuiltinList(candidates, name, callback, seq);
             return;
         }
         try {
@@ -277,45 +279,73 @@ public class DanmakuApi {
         }
     }
 
-    /** 手动搜索列表轮换：当前接口报错或无结果就换下一个镜像，全失败报错写清试了几个 */
-    private static void searchBuiltinList(List<String> candidates, int index, String name, SearchListCallback callback, int seq, String lastError) {
-        String baseUrl = normalizeBaseUrl(candidates.get(index));
-        String searchUrl = baseUrl + "/api/v2/search/episodes?anime=" + encode(Trans.t2s(name == null ? "" : name));
-        OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), searchUrl, TAG).enqueue(new Callback() {
-            @Override
-            public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                nextBuiltinList(candidates, index, name, callback, seq, getErrorMessage(e));
-            }
-
-            @Override
-            public void onResponse(@NonNull Call call, @NonNull Response response) {
-                try {
-                    if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
-                    String body = response.body() == null ? "" : response.body().string();
-                    List<DanmuSearchResult> results = parseBuiltinSearchList(body, baseUrl);
-                    if (results.isEmpty() && index + 1 < candidates.size()) {
-                        nextBuiltinList(candidates, index, name, callback, seq, lastError);
-                        return;
-                    }
-                    notifySearchListSuccess(callback, seq, results);
-                } catch (Throwable th) {
-                    nextBuiltinList(candidates, index, name, callback, seq, getErrorMessage(th));
-                } finally {
-                    response.close();
+    /** 手动搜索列表竞速（personal.42）：全部候选并行试，首个有结果胜出；
+     *  串行时慢接口（响应 10 秒+）排前面会把后面的快接口拖到超时。
+     *  全失败报错逐条写清哪条地址什么错误。 */
+    private static void searchBuiltinList(List<String> candidates, String name, SearchListCallback callback, int seq) {
+        RaceState race = new RaceState(candidates.size());
+        java.util.List<String> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.atomic.AtomicBoolean anyOk = new java.util.concurrent.atomic.AtomicBoolean(false);
+        for (String candidate : candidates) {
+            String baseUrl = normalizeBaseUrl(candidate);
+            String host = hostOf(baseUrl);
+            String searchUrl = baseUrl + "/api/v2/search/episodes?anime=" + encode(Trans.t2s(name == null ? "" : name));
+            OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), searchUrl, TAG).enqueue(new Callback() {
+                @Override
+                public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                    finishListRace(race, anyOk, errors, host + "：" + getErrorMessage(e), callback, seq);
                 }
-            }
-        });
+
+                @Override
+                public void onResponse(@NonNull Call call, @NonNull Response response) {
+                    try {
+                        if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+                        String body = response.body() == null ? "" : response.body().string();
+                        List<DanmuSearchResult> results = parseBuiltinSearchList(body, baseUrl);
+                        if (!results.isEmpty()) {
+                            synchronized (race) {
+                                if (race.done) return;
+                                race.done = true;
+                            }
+                            OkHttp.cancel(TAG);
+                            notifySearchListSuccess(callback, seq, results);
+                            return;
+                        }
+                        anyOk.set(true);
+                        finishListRace(race, anyOk, errors, null, callback, seq);
+                    } catch (Throwable th) {
+                        finishListRace(race, anyOk, errors, host + "：" + getErrorMessage(th), callback, seq);
+                    } finally {
+                        response.close();
+                    }
+                }
+            });
+        }
     }
 
-    private static void nextBuiltinList(List<String> candidates, int index, String name, SearchListCallback callback, int seq, String error) {
+    private static void finishListRace(RaceState race, java.util.concurrent.atomic.AtomicBoolean anyOk,
+                                       java.util.List<String> errors, String error,
+                                       SearchListCallback callback, int seq) {
+        if (error != null) errors.add(error);
+        if (race.done || race.remaining.decrementAndGet() > 0) return;
+        synchronized (race) {
+            if (race.done) return;
+            race.done = true;
+        }
         if (!isCurrentSearch(seq)) return;
-        if (index + 1 < candidates.size()) {
-            LOG.i("echo-danmaku list mirror rotate " + (index + 1) + "/" + candidates.size() + " -> next, error: " + error);
-            searchBuiltinList(candidates, index + 1, name, callback, seq, error);
-        } else if (candidates.size() > 1) {
-            notifySearchListError(callback, seq, "试了" + candidates.size() + "个接口均失败：" + error);
+        if (anyOk.get()) {
+            notifySearchListSuccess(callback, seq, new ArrayList<>());
         } else {
-            notifySearchListError(callback, seq, error);
+            notifySearchListError(callback, seq, "试了" + errors.size() + "个接口均失败：" + TextUtils.join("；", errors));
+        }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String host = new java.net.URL(url).getHost();
+            return TextUtils.isEmpty(host) ? url : host;
+        } catch (Throwable th) {
+            return url;
         }
     }
 
