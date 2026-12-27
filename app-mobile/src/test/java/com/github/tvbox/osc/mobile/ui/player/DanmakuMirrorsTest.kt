@@ -42,6 +42,16 @@ class DanmakuMirrorsTest {
     }
 
     @Test
+    fun multipleCustomApisWithBuiltinOffAllBecomeCandidates() {
+        // newbox 自带两条地址一起粘进来、关内置：两条都要进候选
+        val raw = "https://danmu1.sym9233.dpdns.org/87654321\nhttps://danmu.7777735.xyz/87654321"
+        assertEquals(
+            listOf("https://danmu1.sym9233.dpdns.org/87654321", "https://danmu.7777735.xyz/87654321"),
+            DanmakuMirrors.buildCandidates(raw, false),
+        )
+    }
+
+    @Test
     fun normalizeStripsRootSegmentAndTrailingSlashes() {
         for (mirror in DanmakuMirrors.MIRRORS) {
             val normalized = DanmakuMirrors.normalize(mirror)

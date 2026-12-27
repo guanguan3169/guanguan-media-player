@@ -119,7 +119,7 @@ private fun DanmakuSourceGroup() {
             subtitle = "自定义弹幕搜索接口，留空使用内置接口",
             icon = Icons.Rounded.Api,
             iconColor = SettingsTint.Indigo,
-            value = customApi.ifBlank { "内置接口" },
+            value = customApi.lines().firstOrNull { it.isNotBlank() }?.let { first -> val n = customApi.lines().count { it.isNotBlank() }; if (n > 1) "$first 等${n}个" else first } ?: "内置接口",
             divider = false,
             onClick = { editingApi = true },
         )
@@ -135,32 +135,37 @@ private fun DanmakuSourceGroup() {
                     SettingsTextField(
                         value = text,
                         onValueChange = { text = it },
-                        placeholder = "https://…（留空用内置接口）",
+                        placeholder = "https://…（可多条，每行一个；留空用内置接口）",
+                        singleLine = false,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "填弹幕服务的根地址即可。保存后自动匹配优先用它，留空恢复内置接口。",
+                        "填弹幕服务的根地址即可，可多条每行一个。保存后自动开启自定义弹幕并优先用它，留空恢复内置接口。",
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val clean = text.trim().trimEnd('/')
-                    if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+                    val parts = text.split(Regex("[\\s;,]+")).map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }
+                    if (parts.any { !it.startsWith("http://") && !it.startsWith("https://") }) {
                         Toast.makeText(context, "弹幕 API 地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
                         return@TextButton
                     }
-                    customApi = clean
-                    DanmakuApi.setCustomApi(clean)
-                    // 手动搜弹幕的源列表同步成这一条，留空则回内置
-                    if (clean.isEmpty()) {
-                        LogvarSources.save(emptyList())
-                    } else {
-                        LogvarSources.normalizeUrl(clean)?.let { normalized ->
-                            LogvarSources.save(listOf(LogvarSource("custom", "自定义接口", normalized)))
-                        }
+                    val normalized = parts.mapNotNull { LogvarSources.normalizeUrl(it) }.distinct()
+                    if (parts.isNotEmpty() && normalized.isEmpty()) {
+                        Toast.makeText(context, "弹幕 API 地址格式不对", Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    customApi = normalized.joinToString("\n")
+                    // 手动搜与自动匹配同步全部自定义地址；填了地址即自动开启自定义开关
+                    LogvarSources.save(normalized.mapIndexed { i, url ->
+                        LogvarSource(if (i == 0) "custom" else "custom-${i + 1}", "自定义接口${if (i == 0) "" else (i + 1).toString()}", url)
+                    })
+                    if (normalized.isNotEmpty()) {
+                        custom = true
+                        DanmakuApi.setCustomEnabled(true)
                     }
                     editingApi = false
                 }) { Text("保存") }

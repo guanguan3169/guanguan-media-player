@@ -103,8 +103,8 @@ public class DanmakuApi {
 
     public static String getDisplayApiUrl() {
         if (isCustomEnabled()) {
-            String custom = Hawk.get(HawkConfig.DANMU_API, "");
-            if (!TextUtils.isEmpty(custom)) return custom.trim();
+            List<String> customs = DanmakuMirrors.parseCustomApis(Hawk.get(HawkConfig.DANMU_API, ""));
+            if (!customs.isEmpty()) return customs.size() > 1 ? customs.get(0) + " 等" + customs.size() + "个" : customs.get(0);
             String config = ApiConfig.get().getDanmaku().trim();
             if (!TextUtils.isEmpty(config)) return config;
         }
@@ -579,13 +579,16 @@ public class DanmakuApi {
     }
 
     private static String getCustomApiUrl() {
-        if (isCustomEnabled()) {
-            String custom = Hawk.get(HawkConfig.DANMU_API, "");
-            if (!TextUtils.isEmpty(custom)) return custom.trim();
-            String config = ApiConfig.get().getDanmaku().trim();
-            if (!TextUtils.isEmpty(config)) return config;
-        }
-        return "";
+        List<String> list = getCustomApiUrls();
+        return list.isEmpty() ? "" : list.get(0);
+    }
+
+    /** 自定义 API 可多条（换行分隔存 danmu_api）；关内置不影响自定义候选 */
+    private static List<String> getCustomApiUrls() {
+        if (!isCustomEnabled()) return new ArrayList<>();
+        List<String> list = DanmakuMirrors.parseCustomApis(Hawk.get(HawkConfig.DANMU_API, ""));
+        if (!list.isEmpty()) return list;
+        return DanmakuMirrors.parseCustomApis(ApiConfig.get().getDanmaku());
     }
 
     private static String getApiUrl() {
@@ -596,7 +599,7 @@ public class DanmakuApi {
 
     /** 轮换候选：自定义 API 优先，其后内置镜像；占位符/搜索型自定义不进轮换（调用方已分流） */
     private static List<String> resolveCandidates() {
-        return DanmakuMirrors.buildCandidates(getCustomApiUrl(), isBuiltinEnabled());
+        return DanmakuMirrors.buildCandidates(getCustomApiUrls(), isBuiltinEnabled());
     }
 
     private static boolean hasPlaceholder(String apiUrl) {

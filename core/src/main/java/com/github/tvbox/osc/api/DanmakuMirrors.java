@@ -28,10 +28,32 @@ public final class DanmakuMirrors {
      * 按剥段后的根地址去重（自定义填的正好是某个镜像时不重复试）。
      * 自定义为空且内置关时返回空表。
      */
+    /** 自定义地址可多条：换行/空格/分号/逗号分隔（newbox 自带两条地址一起粘进来也要能用） */
+    public static List<String> parseCustomApis(String raw) {
+        List<String> list = new ArrayList<>();
+        if (raw == null) return list;
+        for (String part : raw.split("[\\s;,]+")) {
+            String url = part.trim();
+            if (url.isEmpty()) continue;
+            boolean duplicate = false;
+            for (String existing : list) if (normalize(existing).equals(normalize(url))) duplicate = true;
+            if (!duplicate) list.add(url);
+        }
+        return list;
+    }
+
     public static List<String> buildCandidates(String customApi, boolean builtinEnabled) {
+        return buildCandidates(parseCustomApis(customApi), builtinEnabled);
+    }
+
+    public static List<String> buildCandidates(List<String> customApis, boolean builtinEnabled) {
         List<String> candidates = new ArrayList<>();
-        String custom = customApi == null ? "" : customApi.trim();
-        if (!custom.isEmpty()) candidates.add(custom);
+        if (customApis != null) {
+            for (String custom : customApis) {
+                String url = custom == null ? "" : custom.trim();
+                if (!url.isEmpty()) candidates.add(url);
+            }
+        }
         if (builtinEnabled) {
             for (String mirror : MIRRORS) {
                 boolean duplicate = false;

@@ -1447,9 +1447,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             return
         }
         danmakuStatus = "已加载 $count 条弹幕"
-        val text = if (autoLoad) "已自动加载 $count 条弹幕" else "已加载 $count 条弹幕"
-        android.util.Log.i("DanmakuToast", text)
-        DanmakuToast.show(appContext, text)
+        // personal.41: 管管确认内置弹幕可用，去掉数量提示 toast（状态仍在面板显示）
+        android.util.Log.i("DanmakuToast", danmakuStatus)
     }
 
     fun clearMessage() {

@@ -20,14 +20,13 @@ internal object LogvarSources {
 
     fun save(sources: List<LogvarSource>) {
         Hawk.put(KEY, encode(sources))
-        // 自动匹配仍使用第一个自定义接口，手动搜索可多选整个列表。
-        DanmakuApi.setCustomApi(sources.firstOrNull()?.url.orEmpty())
+        // 自动匹配用全部自定义接口竞速（换行分隔），手动搜索可多选整个列表。
+        DanmakuApi.setCustomApi(sources.joinToString("\n") { it.url })
     }
 
     internal fun decode(raw: String?, legacy: String): List<LogvarSource> {
-        if (raw == null) return normalizeUrl(legacy)?.let {
-            listOf(LogvarSource("custom", "自定义接口", it))
-        }.orEmpty()
+        if (raw == null) return legacy.split(Regex("[\\s;,]+")).mapNotNull { normalizeUrl(it) }
+            .distinct().mapIndexed { i, url -> LogvarSource(if (i == 0) "custom" else "custom-${i + 1}", "自定义接口${if (i == 0) "" else (i + 1).toString()}", url) }
         return runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index ->
