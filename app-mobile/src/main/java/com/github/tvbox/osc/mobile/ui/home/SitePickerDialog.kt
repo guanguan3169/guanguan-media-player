@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -88,7 +89,8 @@ fun SitePickerDialog(
     onPick: (String) -> Unit,
     onReorder: (List<String>) -> Unit = {},
     onPin: (String) -> Unit = {},
-    onDelete: (String) -> Unit = {},
+    onRename: (String, String) -> Unit = { _, _ -> },
+    onDelete: (String, Boolean) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     var keyword by remember { mutableStateOf("") }
@@ -96,6 +98,12 @@ fun SitePickerDialog(
     var manageMode by remember(canManage) { mutableStateOf(false) }
     var actionSite by remember { mutableStateOf<SiteItem?>(null) }
     var deletingSite by remember { mutableStateOf<SiteItem?>(null) }
+    var renamingSite by remember { mutableStateOf<SiteItem?>(null) }
+    // 0 常规接口 1 扫描文件夹 2 单文件导入：后两类删除弹窗有「删除源文件」
+    val siteCategory = remember(sites) {
+        com.github.tvbox.osc.util.DirectScriptConfig.categoryOf(
+            Hawk.get(com.github.tvbox.osc.util.HawkConfig.API_URL, ""))
+    }
 
     val tags = remember(sites) { SiteFilter.tags(sites) }
     // 标签记忆只在它存在于当前接口时才沿用；换接口后旧标签不在新接口里会过滤出
@@ -305,6 +313,7 @@ fun SitePickerDialog(
                             canDrag = canDrag,
                             onReorder = onReorder,
                             onPin = onPin,
+                            onRequestRename = { renamingSite = it },
                             onRequestDelete = { deletingSite = it },
                         )
 
@@ -368,6 +377,15 @@ fun SitePickerDialog(
                                 manageMode = true
                             },
                         )
+                        SiteQuickActionRow(
+                            icon = Icons.Rounded.Edit,
+                            label = "编辑名称",
+                            tint = scheme.onSurface,
+                            onClick = {
+                                actionSite = null
+                                renamingSite = site
+                            },
+                        )
                         HorizontalDivider(
                             color = scheme.outlineVariant.copy(alpha = 0.4f),
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -391,36 +409,98 @@ fun SitePickerDialog(
         }
 
         deletingSite?.let { target ->
-            val isLocalScript = remember(target.key) { LocalScriptSourceStore.isLocalScriptByKey(target.key) }
             val isActive = target.key == activeKey
             val detail = buildString {
                 append("确定删除「${target.name}」吗？")
-                if (isLocalScript) {
-                    append("\n本地托管的脚本文件也会一并移除，此操作不可恢复。")
+                if (siteCategory > 0) {
+                    append("\n只删列表：源文件保留，以后重新扫描/导入还能回来。")
+                    append("\n删除源文件：设备里的源文件一并删掉，不可恢复。")
+                    if (siteCategory == 2) append("\n单文件接口也会一并移除，并切换到其他接口。")
                 } else {
                     append("\n此操作不可恢复。")
                 }
-                if (isActive && sites.size > 1) {
+                if (isActive && sites.size > 1 && siteCategory != 2) {
                     append("\n删除当前站源后，将自动切换到相邻站源。")
                 }
             }
             AlertDialog(
                 onDismissRequest = { deletingSite = null },
                 containerColor = scheme.surface,
-                title = { Text("删除自定义站源", color = scheme.onSurface) },
+                title = { Text("删除站源", color = scheme.onSurface) },
                 text = { Text(detail, color = scheme.onSurfaceVariant, fontSize = 13.5.sp) },
                 confirmButton = {
-                    TextButton(
-                        onClick = {
-                            deletingSite = null
-                            onDelete(target.key)
-                        },
-                    ) {
-                        Text("删除", color = scheme.error)
+                    if (siteCategory > 0) {
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    deletingSite = null
+                                    onDelete(target.key, false)
+                                },
+                            ) { Text("只删列表", color = scheme.primary) }
+                            TextButton(
+                                onClick = {
+                                    deletingSite = null
+                                    onDelete(target.key, true)
+                                },
+                            ) { Text("删除源文件", color = scheme.error) }
+                        }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                deletingSite = null
+                                onDelete(target.key, false)
+                            },
+                        ) { Text("删除", color = scheme.error) }
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { deletingSite = null }) { Text("取消") }
+                },
+            )
+        }
+
+        renamingSite?.let { target ->
+            var draft by remember(target.key) { mutableStateOf(target.name) }
+            AlertDialog(
+                onDismissRequest = { renamingSite = null },
+                containerColor = scheme.surface,
+                title = { Text("编辑名称", color = scheme.onSurface) },
+                text = {
+                    Column {
+                        TextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            singleLine = true,
+                            placeholder = { Text("站源名称", color = scheme.onSurfaceVariant) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = scheme.surfaceVariant,
+                                unfocusedContainerColor = scheme.surfaceVariant,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                cursorColor = scheme.primary,
+                                focusedTextColor = scheme.onSurface,
+                                unfocusedTextColor = scheme.onSurface,
+                            ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "只改软件里显示的名字，不改源文件和配置。",
+                            fontSize = 12.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            renamingSite = null
+                            if (draft.isNotBlank()) onRename(target.key, draft)
+                        },
+                    ) { Text("保存", color = scheme.primary) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renamingSite = null }) { Text("取消") }
                 },
             )
         }
@@ -618,6 +698,7 @@ private fun ManageableSiteList(
     canDrag: Boolean,
     onReorder: (List<String>) -> Unit,
     onPin: (String) -> Unit,
+    onRequestRename: (SiteItem) -> Unit,
     onRequestDelete: (SiteItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -710,6 +791,17 @@ private fun ManageableSiteList(
                         Icons.Rounded.VerticalAlignTop,
                         contentDescription = "置顶",
                         tint = if (isFirst) scheme.outline.copy(alpha = 0.35f) else scheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { onRequestRename(site) },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "编辑名称",
+                        tint = scheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                 }

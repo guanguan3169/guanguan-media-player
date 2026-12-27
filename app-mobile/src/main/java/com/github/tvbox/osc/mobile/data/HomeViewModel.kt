@@ -350,11 +350,26 @@ class HomeViewModel : ViewModel() {
         if (name.isNotBlank()) _actionMessage.value = "已置顶「$name」"
     }
 
-    /** 仅自定义站源：删除指定站源及托管脚本；删掉当前源自动切到相邻源，删空自动切往其他接口。 */
-    fun deleteCustomSite(activity: Activity, key: String, onEmptied: () -> Unit = {}) {
+    /**
+     * 删除指定站源；删掉当前源自动切到相邻源，删空自动切往其他接口。
+     * deleteFile=true（扫描文件夹/单文件导入的「删除源文件」）：真删设备里的源文件；
+     * false（「只删列表」/常规接口删除）：只删列表显示，源文件保留。
+     */
+    fun deleteCustomSite(
+        activity: Activity,
+        key: String,
+        deleteFile: Boolean = false,
+        onEmptied: () -> Unit = {},
+    ) {
         if (key.isBlank()) return
         if (!isCustomAggregate()) {
-            deleteSiteOverlay(key, onEmptied)
+            val category = com.github.tvbox.osc.util.DirectScriptConfig.categoryOf(
+                Hawk.get(HawkConfig.API_URL, ""))
+            if (deleteFile && category > 0) {
+                deleteSiteWithFile(activity, key, category, onEmptied)
+            } else {
+                deleteSiteOverlay(key, onEmptied)
+            }
             return
         }
         val currentSites = _state.value.sites
@@ -476,39 +491,145 @@ class HomeViewModel : ViewModel() {
     private fun legacySiteEditKey(): String =
         "siteEditOverlay:" + Hawk.get(HawkConfig.API_URL, "").hashCode().toString()
 
-    private fun siteEditOverlay(): Pair<List<String>, Set<String>> {
+    private data class SiteEditOverlay(
+        val order: List<String> = emptyList(),
+        val hidden: Set<String> = emptySet(),
+        val names: Map<String, String> = emptyMap(),
+    )
+
+    private fun siteEditOverlay(): SiteEditOverlay {
         return try {
             var raw = Hawk.get<String>(siteEditKey(), "").orEmpty()
             if (raw.isBlank()) raw = Hawk.get<String>(legacySiteEditKey(), "").orEmpty()
-            if (raw.isBlank()) return emptyList<String>() to emptySet()
+            if (raw.isBlank()) return SiteEditOverlay()
             val obj = org.json.JSONObject(raw)
             val orderArr = obj.optJSONArray("order")
             val hiddenArr = obj.optJSONArray("hidden")
+            val namesObj = obj.optJSONObject("names")
             val order = buildList { if (orderArr != null) for (i in 0 until orderArr.length()) add(orderArr.optString(i)) }
             val hidden = buildSet { if (hiddenArr != null) for (i in 0 until hiddenArr.length()) add(hiddenArr.optString(i)) }
-            order to hidden
+            val names = buildMap {
+                if (namesObj != null) {
+                    val keys = namesObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = namesObj.optString(k)
+                        if (v.isNotBlank()) put(k, v)
+                    }
+                }
+            }
+            SiteEditOverlay(order, hidden, names)
         } catch (_: Exception) {
-            emptyList<String>() to emptySet()
+            SiteEditOverlay()
         }
     }
 
-    private fun saveSiteEditOverlay(order: List<String>? = null, hidden: Set<String>? = null) {
-        val (oldOrder, oldHidden) = siteEditOverlay()
+    private fun saveSiteEditOverlay(
+        order: List<String>? = null,
+        hidden: Set<String>? = null,
+        names: Map<String, String>? = null,
+    ) {
+        val old = siteEditOverlay()
         val obj = org.json.JSONObject()
-        obj.put("order", org.json.JSONArray(order ?: oldOrder))
-        obj.put("hidden", org.json.JSONArray((hidden ?: oldHidden).toList()))
+        obj.put("order", org.json.JSONArray(order ?: old.order))
+        obj.put("hidden", org.json.JSONArray((hidden ?: old.hidden).toList()))
+        obj.put("names", org.json.JSONObject(names ?: old.names))
         Hawk.put(siteEditKey(), obj.toString())
     }
 
-    /** 配置每次加载后把本机顺序/删除覆盖层套回去（幂等）。 */
+    /** 配置每次加载后把本机顺序/删除/改名覆盖层套回去（幂等）。 */
     private fun applySiteEditOverlay() {
-        if (isCustomAggregate()) return
-        val (order, hidden) = siteEditOverlay()
-        if (hidden.isNotEmpty()) {
-            val activeKey = ApiConfig.get().homeSourceBean?.key.orEmpty()
-            hidden.forEach { if (it != activeKey) ApiConfig.get().removeSource(it) }
+        val overlay = siteEditOverlay()
+        // 改名所有类别都套（不改源文件和配置，只改本机显示名）
+        if (overlay.names.isNotEmpty()) {
+            overlay.names.forEach { (key, name) ->
+                ApiConfig.get().getSource(key)?.name = name
+            }
         }
-        if (order.isNotEmpty()) ApiConfig.get().reorderSources(order)
+        if (isCustomAggregate()) return
+        if (overlay.hidden.isNotEmpty()) {
+            val activeKey = ApiConfig.get().homeSourceBean?.key.orEmpty()
+            overlay.hidden.forEach { if (it != activeKey) ApiConfig.get().removeSource(it) }
+        }
+        if (overlay.order.isNotEmpty()) ApiConfig.get().reorderSources(overlay.order)
+    }
+
+    /** 笔图标改单个源名字：存本机覆盖层，重启保持，不改源文件和配置。 */
+    fun renameSite(key: String, newName: String) {
+        val name = newName.trim()
+        if (key.isBlank() || name.isBlank()) return
+        val names = siteEditOverlay().names + (key to name)
+        saveSiteEditOverlay(names = names)
+        ApiConfig.get().getSource(key)?.name = name
+        _state.update {
+            it.copy(
+                sites = sitesOf(),
+                sourceName = if (key == it.sourceKey) name else it.sourceName,
+            )
+        }
+        _actionMessage.value = "已改名为「$name」"
+    }
+
+    /**
+     * 扫描/单文件的「删除源文件」：真删设备里的源文件。
+     * 扫描：删文件后按只删列表走（隐藏+切相邻）；单文件：源文件没了接口也一并移除，
+     * 切到其他接口。删失败不隐藏，报错显形可重试。
+     */
+    private fun deleteSiteWithFile(
+        activity: Activity,
+        key: String,
+        category: Int,
+        onEmptied: () -> Unit,
+    ) {
+        val bean = ApiConfig.get().getSource(key)
+        val api = bean?.api.orEmpty()
+        val removedName = bean?.name ?: key
+        val file = if (api.startsWith("file://")) {
+            java.io.File(android.net.Uri.decode(api.removePrefix("file://")))
+        } else null
+        if (file == null || !(file.name.endsWith(".py", true) || file.name.endsWith(".js", true))) {
+            _actionMessage.value = "找不到「$removedName」的源文件，未删除"
+            return
+        }
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                !file.exists() || file.delete()
+            }
+            if (!deleted) {
+                _actionMessage.value = "源文件删除失败：${file.absolutePath}"
+                return@launch
+            }
+            if (category == 2) {
+                // 单文件接口的源文件已删：接口一并移除，切到其他接口
+                val activeUrl = Hawk.get(HawkConfig.API_URL, "")
+                val lines = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
+                val remaining = lines.filter { HistoryHelper.getApiLineUrl(it) != activeUrl }
+                Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
+                com.github.tvbox.osc.util.DirectScriptConfig.unregister(activeUrl)
+                onEmptied()
+                val nextUrl = remaining.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }.orEmpty()
+                if (nextUrl.isBlank()) {
+                    Hawk.put(HawkConfig.API_URL, "")
+                    loadedApiUrl = ""
+                    _state.update {
+                        it.copy(
+                            phase = LoadPhase.NeedApi, message = "", sourceKey = "",
+                            sourceName = "", sites = emptyList(), canManageSites = false,
+                            classes = emptyList(), items = emptyList(),
+                            recommend = emptyList(), sections = emptyMap(),
+                        )
+                    }
+                    _actionMessage.value = "已删除源文件「$removedName」"
+                } else {
+                    Hawk.put(HawkConfig.API_URL, nextUrl)
+                    _actionMessage.value = "已删除源文件「$removedName」，已切换到其他接口"
+                    load(activity, force = true)
+                }
+            } else {
+                deleteSiteOverlay(key, onEmptied)
+                _actionMessage.value = "已删除源文件「$removedName」"
+            }
+        }
     }
 
     private fun deleteSiteOverlay(key: String, onEmptied: () -> Unit) {
@@ -519,7 +640,7 @@ class HomeViewModel : ViewModel() {
         val fallbackKey = currentSites.getOrNull(removedIndex + 1)?.key
             ?: currentSites.getOrNull(removedIndex - 1)?.key
             ?: currentSites.firstOrNull { it.key != key }?.key
-        val (_, hidden) = siteEditOverlay()
+        val hidden = siteEditOverlay().hidden
         saveSiteEditOverlay(hidden = hidden + key)
         ApiConfig.get().removeSource(key)
         val remaining = sitesOf()

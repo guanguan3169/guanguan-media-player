@@ -1092,9 +1092,10 @@ fun MobileRoot() {
                                 },
                                 onReorderSites = homeVm::reorderCustomSites,
                                 onPinSite = homeVm::pinCustomSite,
-                                onDeleteSite = { key, onEmptied ->
+                                onRenameSite = homeVm::renameSite,
+                                onDeleteSite = { key, deleteFile, onEmptied ->
                                     activity?.let { act ->
-                                        homeVm.deleteCustomSite(act, key) {
+                                        homeVm.deleteCustomSite(act, key, deleteFile) {
                                             apiVm.refresh()
                                             onEmptied()
                                         }

@@ -183,6 +183,17 @@ def init(ru,extend):
     sPath = gParam['SpiderPath']
     sParam = gParam['SpiderParam']
     for key in getDependenceList(ru):
+        # personal.33：依赖是运行时已内置、可直接 import 的模块（requests、
+        # pycryptodome/Crypto 等）时跳过，不要按插件源文件去 loadFromDisk
+        try:
+            import importlib.util
+            mod = str(key).strip()
+            if mod.endswith('.py'):
+                mod = mod[:-3]
+            if mod and '/' not in mod and importlib.util.find_spec(mod.split('.')[0]) is not None:
+                continue
+        except Exception:
+            pass
         sp = None
         if key in spList.keys():
             sp = spList[key]

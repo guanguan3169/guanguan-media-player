@@ -61,7 +61,8 @@ fun ModernHomeScreen(
     onSwitchSite: (String) -> Unit,
     onReorderSites: (List<String>) -> Unit = {},
     onPinSite: (String) -> Unit = {},
-    onDeleteSite: (String, () -> Unit) -> Unit = { _, _ -> },
+    onRenameSite: (String, String) -> Unit = { _, _ -> },
+    onDeleteSite: (String, Boolean, () -> Unit) -> Unit = { _, _, _ -> },
     onSearch: () -> Unit,
     onPush: () -> Unit,
     onHistory: () -> Unit,
@@ -180,7 +181,8 @@ fun ModernHomeScreen(
             },
             onReorder = onReorderSites,
             onPin = onPinSite,
-            onDelete = { key -> onDeleteSite(key) { showSites = false } },
+            onRename = onRenameSite,
+            onDelete = { key, deleteFile -> onDeleteSite(key, deleteFile) { showSites = false } },
             onDismiss = { showSites = false },
         )
     }

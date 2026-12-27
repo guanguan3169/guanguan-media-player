@@ -69,6 +69,10 @@ public class PythonSpider extends Spider {
             List<PyObject> poList = app.callAttr("getDependence", pySpider).asList();
             for (PyObject po : poList) {
                 String api = po.toString();
+                // personal.33：getDependence 里声明的是运行时已内置的 Python 库时直接跳过。
+                // 此前把 requests/pycryptodome 当要下载的源文件，去同目录拉不存在的
+                // requests.py，404 内容被注册成依赖，源 init 没跑完 homeContent 返回空（牛牛）。
+                if (isBuiltinDependence(api)) continue;
                 Log.i("PyLoader", "echo-init api: " +api);
                 String depUrl = PythonLoader.getInstance().getUrlByApi(api);
                 if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(url, api);
@@ -90,6 +94,22 @@ public class PythonSpider extends Spider {
         } else {
             PyToast.showCancelableToast(name + "下载插件失败");
         }
+    }
+
+    /** 运行时已装的 Python 库（pyramid requirements-lock）：依赖声明出现即跳过下载与加载。 */
+    private static final java.util.Set<String> BUILTIN_DEPENDENCES = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "requests", "pycryptodome", "crypto", "urllib3", "bs4", "beautifulsoup4",
+                    "lxml", "ujson", "jsonpath", "cachetools", "pyquery", "certifi",
+                    "charset_normalizer", "charset-normalizer", "idna", "cssselect", "soupsieve"));
+
+    private boolean isBuiltinDependence(String api) {
+        if (api == null) return false;
+        String name = api.trim().toLowerCase(java.util.Locale.ROOT);
+        if (name.endsWith(".py")) name = name.substring(0, name.length() - 3);
+        int dot = name.indexOf('.');
+        if (dot > 0) name = name.substring(0, dot);
+        return BUILTIN_DEPENDENCES.contains(name);
     }
 
     private String resolveDependenceUrl(String baseUrl, String api) {

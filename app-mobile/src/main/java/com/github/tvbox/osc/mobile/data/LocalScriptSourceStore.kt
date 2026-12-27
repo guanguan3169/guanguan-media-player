@@ -364,27 +364,9 @@ object LocalScriptSourceStore {
     }
 
     private fun rebuildAggregate(items: List<Record>, directory: File = managedDirectory()) {
-        val sites = JsonArray()
-        items.forEach { item ->
-            val site = JsonObject()
-            site.addProperty("key", item.key)
-            site.addProperty("name", item.name)
-            site.addProperty("type", item.siteType ?: 3)
-            site.addProperty(
-                "api",
-                item.apiUrl ?: (LocalConfig.toApi(File(item.path)) ?: item.path),
-            )
-            addFlexibleProperty(site, "ext", item.ext)
-            addFlexibleProperty(site, "header", item.header)
-            site.addProperty("searchable", 1)
-            site.addProperty("quickSearch", 1)
-            site.addProperty("changeable", 1)
-            sites.add(site)
-        }
-        val root = JsonObject().apply { add("sites", sites) }
-        val output = File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
-        output.parentFile?.mkdirs()
-        output.writeText(gson.toJson(root), Charsets.UTF_8)
+        // personal.33：自定义站源合集已去掉，拆掉生成 sources.json 的路子。
+        // 只删旧清单文件，不再写新清单；peekpro_sources 里只留源文件本身。
+        runCatching { File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME).delete() }
     }
 
     private fun listReadableScripts(directory: File): List<File>? {

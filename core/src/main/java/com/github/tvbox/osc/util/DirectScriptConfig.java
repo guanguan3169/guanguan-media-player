@@ -203,6 +203,7 @@ public final class DirectScriptConfig {
             if (!hasLegacy && !isLegacyGenerated(active)) {
                 // 没有旧接口也顺手清掉可能残留的空 generated_configs 目录
                 deleteTree(generatedRoot(context));
+                cleanupLegacyAggregate();
                 return;
             }
             ArrayList<String> rewritten = new ArrayList<>();
@@ -245,9 +246,39 @@ public final class DirectScriptConfig {
             if (!anyLegacyLeft && !isLegacyGenerated(Hawk.get(HawkConfig.API_URL, ""))) {
                 deleteTree(generatedRoot(context));
             }
+            cleanupLegacyAggregate();
         } catch (Exception ignored) {
             // 迁移失败不挡启动，旧地址仍可按旧路加载
             migrated = false;
+        }
+    }
+
+    /**
+     * personal.33：自定义站源合集残留清理。合集界面早已去掉，但旧合集接口记录、
+     * 内部记录与 peekpro_sources/sources.json 还在，微信打开的 py/js 落进同一目录
+     * 一旦触发旧合集就会再生 sources.json 附加物。删合集记录与 sources.json，
+     * 源文件一个不动；当前接口若是合集，切到列表里第一条常规接口。
+     */
+    private static void cleanupLegacyAggregate() {
+        try {
+            String aggregate = LocalConfigSources.SCRIPT_CATALOG_URL;
+            ArrayList<String> lines = Hawk.get(HawkConfig.API_LINE_LIST, new ArrayList<String>());
+            ArrayList<String> kept = new ArrayList<>();
+            for (String line : lines) {
+                if (!aggregate.equals(HistoryHelper.getApiLineUrl(line))) kept.add(line);
+            }
+            if (kept.size() != lines.size()) Hawk.put(HawkConfig.API_LINE_LIST, kept);
+            ArrayList<String> history = Hawk.get(HawkConfig.API_HISTORY, new ArrayList<String>());
+            if (history.removeIf(aggregate::equals)) Hawk.put(HawkConfig.API_HISTORY, history);
+            if (aggregate.equals(Hawk.get(HawkConfig.API_URL, ""))) {
+                String next = kept.isEmpty() ? "" : HistoryHelper.getApiLineUrl(kept.get(0));
+                Hawk.put(HawkConfig.API_URL, next == null ? "" : next);
+            }
+            Hawk.delete("koreplay_local_script_sources");
+            File catalog = new File(Environment.getExternalStorageDirectory(),
+                    LocalConfigSources.SCRIPT_DIRECTORY + "/" + LocalConfigSources.SCRIPT_CATALOG_NAME);
+            if (catalog.isFile()) catalog.delete();
+        } catch (Exception ignored) {
         }
     }
 

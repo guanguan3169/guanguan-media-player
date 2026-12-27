@@ -71,7 +71,8 @@ internal fun ModernSiteSheet(
     onPick: (String) -> Unit,
     onReorder: (List<String>) -> Unit = {},
     onPin: (String) -> Unit = {},
-    onDelete: (String) -> Unit = {},
+    onRename: (String, String) -> Unit = { _, _ -> },
+    onDelete: (String, Boolean) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     var keyword by remember { mutableStateOf("") }
@@ -79,6 +80,12 @@ internal fun ModernSiteSheet(
     var manageMode by remember(canManage) { mutableStateOf(false) }
     var actionSite by remember { mutableStateOf<SiteItem?>(null) }
     var deletingSite by remember { mutableStateOf<SiteItem?>(null) }
+    var renamingSite by remember { mutableStateOf<SiteItem?>(null) }
+    // 0 常规接口 1 扫描文件夹 2 单文件导入：后两类删除弹窗有「删除源文件」
+    val siteCategory = remember(sites) {
+        com.github.tvbox.osc.util.DirectScriptConfig.categoryOf(
+            Hawk.get(com.github.tvbox.osc.util.HawkConfig.API_URL, ""))
+    }
 
     val tags = remember(sites) { SiteFilter.tags(sites) }
     // 旧接口记下的标签在新接口里不存在时回退「全部」，免得过滤成空白
@@ -193,6 +200,7 @@ internal fun ModernSiteSheet(
                     canDrag = canDrag,
                     onReorder = onReorder,
                     onPin = onPin,
+                    onRequestRename = { renamingSite = it },
                     onRequestDelete = { deletingSite = it },
                 )
 
@@ -231,6 +239,10 @@ internal fun ModernSiteSheet(
                 Hawk.put(KeyTag, "")
                 manageMode = true
             },
+            onRename = {
+                actionSite = null
+                renamingSite = site
+            },
             onDelete = {
                 actionSite = null
                 deletingSite = site
@@ -240,31 +252,155 @@ internal fun ModernSiteSheet(
     }
 
     deletingSite?.let { target ->
-        val isLocalScript = remember(target.key) { LocalScriptSourceStore.isLocalScriptByKey(target.key) }
         val isActive = target.key == activeKey
-        val message = buildString {
-            append("确定删除「${target.name}」吗？")
-            if (isLocalScript) {
-                append("\n本地托管的脚本文件也会一并移除，此操作不可恢复。")
-            } else {
-                append("\n此操作不可恢复。")
+        if (siteCategory > 0) {
+            val message = buildString {
+                append("确定删除「${target.name}」吗？")
+                append("\n只删列表：源文件保留，以后重新扫描/导入还能回来。")
+                append("\n删除源文件：设备里的源文件一并删掉，不可恢复。")
+                if (siteCategory == 2) append("\n单文件接口也会一并移除，并切换到其他接口。")
+                if (isActive && sites.size > 1 && siteCategory != 2) {
+                    append("\n删除当前站源后，将自动切换到相邻站源。")
+                }
             }
-            if (isActive && sites.size > 1) {
-                append("\n删除当前站源后，将自动切换到相邻站源。")
+            ModernDeleteSiteDialog(
+                message = message,
+                onOnlyList = {
+                    deletingSite = null
+                    onDelete(target.key, false)
+                },
+                onDeleteFile = {
+                    deletingSite = null
+                    onDelete(target.key, true)
+                },
+                onDismiss = { deletingSite = null },
+            )
+        } else {
+            val message = buildString {
+                append("确定删除「${target.name}」吗？")
+                append("\n此操作不可恢复。")
+                if (isActive && sites.size > 1) {
+                    append("\n删除当前站源后，将自动切换到相邻站源。")
+                }
+            }
+            ModernAlert(
+                title = "删除站源",
+                message = message,
+                confirmLabel = "删除",
+                dismissLabel = "取消",
+                destructive = true,
+                onDismiss = { deletingSite = null },
+                onConfirm = {
+                    deletingSite = null
+                    onDelete(target.key, false)
+                },
+            )
+        }
+    }
+
+    renamingSite?.let { target ->
+        var draft by remember(target.key) { mutableStateOf(target.name) }
+        BaseThemeOverlay {
+            val palette = modernPalette()
+            Dialog(onDismissRequest = { renamingSite = null }) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                ) {
+                    Text(
+                        "编辑名称",
+                        color = palette.label,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ModernSearchField(draft, { draft = it }, "站源名称", Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "只改软件里显示的名字，不改源文件和配置。",
+                        color = palette.secondary,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            "取消",
+                            color = palette.secondary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable { renamingSite = null }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                        Text(
+                            "保存",
+                            color = palette.accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable {
+                                    renamingSite = null
+                                    if (draft.isNotBlank()) onRename(target.key, draft)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
-        ModernAlert(
-            title = "删除自定义站源",
-            message = message,
-            confirmLabel = "删除",
-            dismissLabel = "取消",
-            destructive = true,
-            onDismiss = { deletingSite = null },
-            onConfirm = {
-                deletingSite = null
-                onDelete(target.key)
-            },
-        )
+    }
+}
+
+/** 扫描/单文件删除弹窗：取消 / 只删列表 / 删除源文件 三个选择。 */
+@Composable
+private fun ModernDeleteSiteDialog(
+    message: String,
+    onOnlyList: () -> Unit,
+    onDeleteFile: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    BaseThemeOverlay {
+        val palette = modernPalette()
+        Dialog(onDismissRequest = onDismiss) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                Text(
+                    "删除站源",
+                    color = palette.label,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                )
+                Text(
+                    message,
+                    color = palette.secondary,
+                    fontSize = 13.5.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Hairline()
+                ModernActionRow(ModernIcons.ListRows, "只删列表", palette.accent, onOnlyList)
+                Hairline(start = 46.dp)
+                ModernActionRow(ModernIcons.Trash, "删除源文件", DestructiveRed, onDeleteFile)
+                Hairline()
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .rowClick(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("取消", color = palette.secondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
     }
 }
 
@@ -274,6 +410,7 @@ private fun ModernSiteActionDialog(
     canPin: Boolean,
     onPin: () -> Unit,
     onEnterManage: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -301,6 +438,8 @@ private fun ModernSiteActionDialog(
                     Hairline(start = 46.dp)
                 }
                 ModernActionRow(ModernIcons.Sort, "进入排序与管理", palette.label, onEnterManage)
+                Hairline(start = 46.dp)
+                ModernActionRow(ModernIcons.Edit, "编辑名称", palette.label, onRename)
                 Hairline(start = 46.dp)
                 ModernActionRow(ModernIcons.Trash, "删除该站源", DestructiveRed, onDelete)
                 Hairline()
@@ -467,6 +606,7 @@ private fun ManageableModernSiteList(
     canDrag: Boolean,
     onReorder: (List<String>) -> Unit,
     onPin: (String) -> Unit,
+    onRequestRename: (SiteItem) -> Unit,
     onRequestDelete: (SiteItem) -> Unit,
 ) {
     val palette = modernPalette()
@@ -550,6 +690,15 @@ private fun ManageableModernSiteList(
                     contentDescription = "置顶",
                     onClick = { onPin(site.key) },
                     enabled = !isFirst,
+                    filled = false,
+                    size = 34.dp,
+                    iconSize = 17.dp,
+                    tint = palette.accent,
+                )
+                ModernIconButton(
+                    icon = ModernIcons.Edit,
+                    contentDescription = "编辑名称",
+                    onClick = { onRequestRename(site) },
                     filled = false,
                     size = 34.dp,
                     iconSize = 17.dp,

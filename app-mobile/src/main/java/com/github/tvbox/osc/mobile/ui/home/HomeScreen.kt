@@ -109,7 +109,8 @@ fun HomeScreen(
     onSwitchSite: (String) -> Unit,
     onReorderSites: (List<String>) -> Unit = {},
     onPinSite: (String) -> Unit = {},
-    onDeleteSite: (String, () -> Unit) -> Unit = { _, _ -> },
+    onRenameSite: (String, String) -> Unit = { _, _ -> },
+    onDeleteSite: (String, Boolean, () -> Unit) -> Unit = { _, _, _ -> },
     onSearch: () -> Unit = {},
     onPush: () -> Unit,
     onHistory: () -> Unit = {},
@@ -209,7 +210,8 @@ fun HomeScreen(
                 },
                 onReorder = onReorderSites,
                 onPin = onPinSite,
-                onDelete = { key -> onDeleteSite(key) { rfwSites = false } },
+                onRename = onRenameSite,
+                onDelete = { key, deleteFile -> onDeleteSite(key, deleteFile) { rfwSites = false } },
                 onDismiss = { rfwSites = false },
             )
         }
@@ -257,6 +259,7 @@ fun HomeScreen(
             onSwitchSite = onSwitchSite,
             onReorderSites = onReorderSites,
             onPinSite = onPinSite,
+            onRenameSite = onRenameSite,
             onDeleteSite = onDeleteSite,
             onSearch = onSearch,
             onPush = onPush,
@@ -368,7 +371,8 @@ fun HomeScreen(
             },
             onReorder = onReorderSites,
             onPin = onPinSite,
-            onDelete = { key -> onDeleteSite(key) { showSites = false } },
+            onRename = onRenameSite,
+            onDelete = { key, deleteFile -> onDeleteSite(key, deleteFile) { showSites = false } },
             onDismiss = { showSites = false },
         )
     }
