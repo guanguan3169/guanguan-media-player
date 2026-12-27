@@ -257,32 +257,59 @@ internal object DanmakuSearchApi {
         }
     }
 
-    /** GET {base}/api/v2/search/anime?keyword=…（dandanplay v2 协议） */
+    /**
+     * GET {base}/api/v2/search/anime?keyword=…（dandanplay v2 协议）。
+     * 内置弹幕依次轮换镜像组：报错或无结果换下一个，任一有结果即用
+     * （条目 apiUrl 记实际命中的镜像，详情/弹幕接着走它）；
+     * 全失败抛错写清试了几个接口。自定义源只走自己。
+     */
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
         withContext(Dispatchers.IO) {
-            val url = "${baseOf(source.url)}/api/v2/search/anime?keyword=${encode(keyword)}"
-            val body = httpGetWithRetry(url)
-            val json = JSONObject(body)
-            if (!json.optBoolean("success", false)) {
-                throw IllegalStateException(json.optString("errorMessage").ifBlank { "搜索失败" })
+            val urls = if (source.id == "builtin") DanmakuApi.BUILTIN_MIRRORS.toList() else listOf(source.url)
+            var lastError: Exception? = null
+            var searchedOk = false
+            for (apiUrl in urls) {
+                try {
+                    val items = searchOnce(source, apiUrl, keyword)
+                    searchedOk = true
+                    if (items.isNotEmpty()) return@withContext items
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                }
             }
-            val animes = json.optJSONArray("animes") ?: return@withContext emptyList()
-            val items = mutableListOf<DanmakuSearchItem>()
-            for (i in 0 until animes.length()) {
-                val anime = animes.optJSONObject(i) ?: continue
-                items += DanmakuSearchItem(
-                    animeId = anime.opt("animeId")?.toString().orEmpty(),
-                    source = anime.optString("source"),
-                    title = cleanTitle(anime.optString("animeTitle")),
-                    pic = anime.optString("imageUrl"),
-                    typeDescription = anime.optString("typeDescription"),
-                    episodeCount = anime.optInt("episodeCount", 0),
-                    apiName = source.name,
-                    apiUrl = source.url,
-                )
+            if (!searchedOk && lastError != null) {
+                if (urls.size > 1) throw IOException("试了${urls.size}个接口均失败：${lastError.message}")
+                throw lastError
             }
-            items
+            emptyList()
         }
+
+    private suspend fun searchOnce(source: DanmakuApiSource, apiUrl: String, keyword: String): List<DanmakuSearchItem> {
+        val url = "${baseOf(apiUrl)}/api/v2/search/anime?keyword=${encode(keyword)}"
+        val body = httpGetWithRetry(url)
+        val json = JSONObject(body)
+        if (!json.optBoolean("success", false)) {
+            throw IllegalStateException(json.optString("errorMessage").ifBlank { "搜索失败" })
+        }
+        val animes = json.optJSONArray("animes") ?: return emptyList()
+        val items = mutableListOf<DanmakuSearchItem>()
+        for (i in 0 until animes.length()) {
+            val anime = animes.optJSONObject(i) ?: continue
+            items += DanmakuSearchItem(
+                animeId = anime.opt("animeId")?.toString().orEmpty(),
+                source = anime.optString("source"),
+                title = cleanTitle(anime.optString("animeTitle")),
+                pic = anime.optString("imageUrl"),
+                typeDescription = anime.optString("typeDescription"),
+                episodeCount = anime.optInt("episodeCount", 0),
+                apiName = source.name,
+                apiUrl = apiUrl,
+            )
+        }
+        return items
+    }
 
     /** GET {base}/api/v2/bangumi/{animeId} → 集数列表 */
     suspend fun detail(item: DanmakuSearchItem): List<DanmakuSearchEpisode> =
