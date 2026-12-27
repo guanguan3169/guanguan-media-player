@@ -119,6 +119,7 @@ public class DanmakuApi {
         if (TextUtils.isEmpty(apiUrl) || callback == null) return;
         try {
             OkHttp.cancel(TAG);
+            lastMatchDiag = "";
             int seq = searchSeq.incrementAndGet();
 //            LOG.i("echo-danmaku search title: " + safeLog(name) + ", episode: " + safeLog(episode));
             if (!hasPlaceholder(apiUrl) && !isDanmakuSearchApi(apiUrl)) {
@@ -322,6 +323,7 @@ public class DanmakuApi {
                 if (!isCurrentSearch(seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
+                    if (!response.isSuccessful()) { lastMatchDiag = "接口 HTTP " + response.code(); searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, callback, seq, true); return; }
                     EpisodeMatch episodeMatch = findEpisodeFromSearchEpisodes(body, simpleEpisode);
                     if (episodeMatch != null && !TextUtils.isEmpty(episodeMatch.id)) {
                         loadBuiltinComment(baseUrl, simpleName, simpleEpisode, episodeMatch, callback, seq);
@@ -359,7 +361,7 @@ public class DanmakuApi {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (!isCurrentSearch(seq)) return;
-                LOG.e("echo-danmaku builtin anime error: " + e.getMessage());
+                lastMatchDiag = "网络错误：" + e.getMessage(); LOG.e("echo-danmaku builtin anime error: " + e.getMessage());
                 if (notifyOnEmpty) notifyNotFound(callback, seq);
             }
 
@@ -368,6 +370,7 @@ public class DanmakuApi {
                 if (!isCurrentSearch(seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
+                    if (!response.isSuccessful()) { lastMatchDiag = "接口 HTTP " + response.code(); if (notifyOnEmpty) notifyNotFound(callback, seq); return; }
                     String animeId = findAnimeId(body, name);
                     if (TextUtils.isEmpty(animeId)) {
                         if (notifyOnEmpty) notifyNotFound(callback, seq);
@@ -398,6 +401,7 @@ public class DanmakuApi {
                 if (!isCurrentSearch(seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
+                    if (!response.isSuccessful()) { lastMatchDiag = "接口 HTTP " + response.code(); notifyNotFound(callback, seq); return; }
                     EpisodeMatch episodeMatch = findEpisode(body, episode);
                     if (episodeMatch != null && !TextUtils.isEmpty(episodeMatch.id)) {
                         loadBuiltinComment(baseUrl, title, episode, episodeMatch, callback, seq);
@@ -434,6 +438,7 @@ public class DanmakuApi {
                 if (!isCurrentSearch(seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
+                    if (!response.isSuccessful()) { lastMatchDiag = "接口 HTTP " + response.code(); notifyNotFound(callback, seq); return; }
                     final String xml = commentJsonToXml(body);
                     if (TextUtils.isEmpty(xml) || !isCurrentSearch(seq)) {
                         notifyNotFound(callback, seq);
@@ -502,7 +507,9 @@ public class DanmakuApi {
 
     private static String normalizeBaseUrl(String apiUrl) {
         String url = apiUrl == null ? "" : apiUrl.trim();
-        if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        // 与微光/AVBox 一致：/87654321 段必须剥掉再拼 /api/v2/...，带上服务端回 502
+        if (url.endsWith("/87654321")) url = url.substring(0, url.length() - "/87654321".length());
         return url;
     }
 

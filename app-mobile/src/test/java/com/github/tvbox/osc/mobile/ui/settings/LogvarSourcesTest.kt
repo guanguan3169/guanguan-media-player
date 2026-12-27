@@ -33,7 +33,7 @@ class LogvarSourcesTest {
             assertNull(value, LogvarSources.normalizeUrl(value))
         }
         assertEquals("https://example.com/token", LogvarSources.normalizeUrl(" https://example.com/token/// "))
-        assertEquals("https://example.com/87654321", LogvarSources.normalizeUrl("https://example.com/87654321/"))
+        assertEquals("https://example.com", LogvarSources.normalizeUrl("https://example.com/87654321/"))
     }
 
     @Test

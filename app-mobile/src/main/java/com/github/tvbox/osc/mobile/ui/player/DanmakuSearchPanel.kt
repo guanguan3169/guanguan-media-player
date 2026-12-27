@@ -260,7 +260,7 @@ internal object DanmakuSearchApi {
     /** GET {base}/api/v2/search/anime?keyword=…（dandanplay v2 协议） */
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
         withContext(Dispatchers.IO) {
-            val url = "${source.url}/api/v2/search/anime?keyword=${encode(keyword)}"
+            val url = "${baseOf(source.url)}/api/v2/search/anime?keyword=${encode(keyword)}"
             val body = httpGetWithRetry(url)
             val json = JSONObject(body)
             if (!json.optBoolean("success", false)) {
@@ -287,7 +287,7 @@ internal object DanmakuSearchApi {
     /** GET {base}/api/v2/bangumi/{animeId} → 集数列表 */
     suspend fun detail(item: DanmakuSearchItem): List<DanmakuSearchEpisode> =
         withContext(Dispatchers.IO) {
-            val url = "${item.apiUrl}/api/v2/bangumi/${item.animeId}"
+            val url = "${baseOf(item.apiUrl)}/api/v2/bangumi/${item.animeId}"
             val body = httpGetWithRetry(url)
             val json = JSONObject(body)
             if (!json.optBoolean("success", false)) {
@@ -309,7 +309,7 @@ internal object DanmakuSearchApi {
 
     /** GET {base}/api/v2/comment/{episodeId}?format=xml → 弹幕 XML */
     suspend fun commentXml(item: DanmakuSearchItem, episodeId: Int): String =
-        httpGetWithRetry("${item.apiUrl}/api/v2/comment/$episodeId?format=xml")
+        httpGetWithRetry("${baseOf(item.apiUrl)}/api/v2/comment/$episodeId?format=xml")
 
     /** 服务端对连续请求限流（HTTP 429）：按 1s/2s 退避重试两次 */
     private suspend fun httpGetWithRetry(url: String): String {
@@ -324,6 +324,9 @@ internal object DanmakuSearchApi {
             }
         }
     }
+
+    /** /87654321 段拼 /api/v2 前剥掉，带上服务端回 502（与微光一致） */
+    private fun baseOf(url: String): String = url.trim().trimEnd('/').removeSuffix("/87654321")
 
     private fun cleanTitle(raw: String): String = raw
         .replace(Regex("【[^】]*】"), "")

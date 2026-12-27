@@ -46,8 +46,8 @@ internal object LogvarSources {
     }.toString()
 
     internal fun normalizeUrl(value: String): String? = runCatching {
-        // /87654321 是 LogVar 的 token 路径段，必须保留，剥掉请求会被服务端拒。
-        val text = value.trim().trimEnd('/')
+        // /87654321 段拼 /api/v2 前必须剥掉（与微光一致），带上服务端回 502
+        val text = value.trim().trimEnd('/').removeSuffix("/87654321")
         val uri = URI(text)
         text.takeIf {
             uri.scheme?.lowercase() in listOf("http", "https") &&
