@@ -856,7 +856,7 @@ public class DanmakuApi {
 
     private static String normalizeTitle(String text) {
         if (TextUtils.isEmpty(text)) return "";
-        return text.replaceAll("[\\s·・:：\-—_《》【】\\[\\]()（）]", "").toLowerCase();
+        return text.replaceAll("[\\s·・:：\\-—_《》【】\\[\\]()（）]", "").toLowerCase();
     }
 
     private static String commentJsonToXml(String body) throws Exception {
