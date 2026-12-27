@@ -908,7 +908,7 @@ fun MobileRoot() {
             }
             page == Page.NodeWebview -> closeNodeWebview()
             page == Page.ApiList ||
-                page == Page.LiveConfig ||
+                page == Page.LiveConfig || page == Page.ParseConfig ||
                 page == Page.Extension ||
                 page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
                 page == Page.Changelog || page == Page.BackupSync ||
