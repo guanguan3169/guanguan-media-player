@@ -1373,11 +1373,61 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         autoMatchShellDanmaku(captured, matchKey)
     }
 
+    // personal.46: 自动匹配竞速状态（本地引擎 ∥ 自定义 API/内置镜像，任一成功即用）
+    private var raceKey: String? = null
+    private var raceWon = false
+    private var raceLocalDone = true
+    private var raceRemoteDone = true
+    private var raceLocalError: String? = null
+    private var raceRemoteReason: String? = null
+
+    private fun raceWin(captured: PlayRequest, matchKey: String, danmu: String) {
+        if (this@PlayerSession.request !== captured || raceKey != matchKey || raceWon) return
+        raceWon = true
+        useAutoMatchedDanmaku(danmu)
+    }
+
+    private fun raceMaybeFail(captured: PlayRequest, matchKey: String) {
+        if (this@PlayerSession.request !== captured || raceKey != matchKey || raceWon) return
+        if (!raceLocalDone || !raceRemoteDone) return
+        val local = raceLocalError?.take(80)?.let { "；本地引擎：$it" } ?: ""
+        val reason = raceRemoteReason.orEmpty()
+        danmakuStatus = if (reason.isBlank()) "未找到匹配的弹幕$local" else "未找到匹配的弹幕（$reason$local）"
+        showAutoMatchToastOnce(matchKey, danmakuStatus)
+    }
+
     private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
-        // personal.44: 内置弹幕优先本地 LogVar 引擎直连平台，失败再落远程镜像/自定义兜底
-        if (DanmuHelper.isOpen() && DanmakuApi.isBuiltinEnabled()) {
+        // personal.46: 本地引擎与远程候选（全部自定义 API + 内置镜像）并行竞速，
+        // 添加了自定义 API 即参与自动匹配，不用手动搜索；关内置不影响自定义
+        raceKey = matchKey
+        raceWon = false
+        raceLocalError = null
+        raceRemoteReason = null
+        val localEnabled = DanmuHelper.isOpen() && DanmakuApi.isBuiltinEnabled()
+        val remoteEnabled = DanmakuApi.canSearch()
+        raceLocalDone = !localEnabled
+        raceRemoteDone = !remoteEnabled
+        if (!localEnabled && !remoteEnabled) {
+            val reason = if (!DanmuHelper.isOpen()) "弹幕开关已关闭" else "内置/自定义弹幕均未启用"
+            danmakuStatus = reason
+            showAutoMatchToastOnce(matchKey, "未加载弹幕（$reason）")
+            return
+        }
+        val hosts = if (remoteEnabled) DanmakuApi.candidateHosts() else emptyList()
+        danmakuStatus = when {
+            localEnabled && hosts.isNotEmpty() -> "弹幕匹配中…（本地引擎 + 接口：${hosts.joinToString("、")}）"
+            localEnabled -> "弹幕匹配中…（本地引擎）"
+            else -> "弹幕匹配中…（接口：${hosts.joinToString("、")}）"
+        }
+        // 看门狗：90 秒无结果必提示，不再静默
+        main.postDelayed({
+            if (this@PlayerSession.request === captured && autoMatchKey == matchKey && raceKey == matchKey && !raceWon && !hasDanmaku) {
+                danmakuStatus = "弹幕匹配超时（接口无响应）"
+                showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕（匹配超时，接口无响应）")
+            }
+        }, 90_000L)
+        if (localEnabled) {
             LogvarDanmakuEngine.init(appContext)
-            danmakuStatus = "弹幕匹配中…（本地引擎）"
             ioScope.launch {
                 val showName = captured.title.substringBefore(" · ").trim()
                 val episodeName = captured.title.substringAfter(" · ", "").trim()
@@ -1389,49 +1439,34 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                     }
                     .getOrNull()
                 main.post {
-                    if (this@PlayerSession.request !== captured) return@post
-                    if (!xml.isNullOrBlank()) useAutoMatchedDanmaku(xml)
-                    else autoMatchRemoteDanmaku(captured, matchKey, localError)
+                    if (!xml.isNullOrBlank()) raceWin(captured, matchKey, xml)
+                    else {
+                        raceLocalDone = true
+                        raceLocalError = localError
+                        raceMaybeFail(captured, matchKey)
+                    }
                 }
             }
-            return
         }
-        autoMatchRemoteDanmaku(captured, matchKey)
+        if (remoteEnabled) autoMatchRemoteDanmaku(captured, matchKey)
     }
 
-    private fun autoMatchRemoteDanmaku(captured: PlayRequest, matchKey: String, localError: String? = null) {
-        if (!DanmakuApi.canSearch()) {
-            val reason = if (!DanmuHelper.isOpen()) "弹幕开关已关闭" else "内置/自定义弹幕均未启用"
-            danmakuStatus = reason
-            showAutoMatchToastOnce(matchKey, "未加载弹幕（$reason）")
-            return
-        }
-        danmakuStatus = "弹幕匹配中…（接口：${DanmakuApi.candidateHosts().joinToString("、")}）"
-        // 看门狗：60 秒无结果必提示，不再静默（personal.42 单请求超时放宽 15 秒，
-        // 慢接口整条链 episodes+comment 可能 20 秒+，30 秒看门狗会误报超时）
-        main.postDelayed({
-            if (this@PlayerSession.request === captured && autoMatchKey == matchKey && !hasDanmaku) {
-                danmakuStatus = "弹幕匹配超时（接口无响应）"
-                showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕（匹配超时，接口无响应）")
-            }
-        }, 90_000L)
+    private fun autoMatchRemoteDanmaku(captured: PlayRequest, matchKey: String) {
         val showName = captured.title.substringBefore(" · ").trim()
         DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {
-                // 还在播这一集才挂，防止快速切集后旧匹配回来
-                if (this@PlayerSession.request !== captured) return
-                useAutoMatchedDanmaku(url)
+                raceWin(captured, matchKey, url)
             }
 
             override fun onNotFound() {
-                danmakuStatus = "未找到匹配的弹幕"
-                showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕")
+                raceRemoteDone = true
+                raceMaybeFail(captured, matchKey)
             }
 
             override fun onNotFound(reason: String) {
-                val local = localError?.take(80)?.let { "；本地引擎：$it" } ?: ""
-                danmakuStatus = if (reason.isBlank()) "未找到匹配的弹幕$local" else "未找到匹配的弹幕（$reason$local）"
-                showAutoMatchToastOnce(matchKey, danmakuStatus)
+                raceRemoteDone = true
+                raceRemoteReason = reason
+                raceMaybeFail(captured, matchKey)
             }
         })
     }
