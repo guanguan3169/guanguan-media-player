@@ -194,7 +194,6 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     /** 弹幕状态（面板显示）：已加载条数/来源或失败原因，有迹可查 */
     var danmakuStatus by mutableStateOf("")
         private set
-        private set
     var subtitleOn by mutableStateOf(false)
         private set
     var subtitleDelay by mutableLongStateOf(0L)
