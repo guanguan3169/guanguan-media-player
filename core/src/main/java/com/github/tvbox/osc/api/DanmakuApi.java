@@ -33,7 +33,7 @@ public class DanmakuApi {
     private static final String TAG = DanmakuApi.class.getSimpleName();
     // personal.42: 6 秒太短——newbox 自带两条自定义接口实测响应 9.5~11 秒，
     // 还没回包就被掐成 timeout；放宽到 15 秒（竞速并行，慢接口不拖快接口）
-    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(15);
+    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(25);
     private static final int BUILTIN_MAX_RETRY = 2;
     private static final int EPISODE_QUERY_FULL = 0;
     private static final int EPISODE_QUERY_NUMBER = 1;
@@ -539,7 +539,11 @@ public class DanmakuApi {
     }
 
     private static void loadBuiltinComment(BuiltinSearch ctx, String baseUrl, String title, String episode, EpisodeMatch episodeMatch) {
-        final String commentUrl = baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json";
+        loadBuiltinComment(ctx, baseUrl, title, episode, episodeMatch, 0);
+    }
+
+    private static void loadBuiltinComment(BuiltinSearch ctx, String baseUrl, String title, String episode, EpisodeMatch episodeMatch, int retry) {
+        final String commentUrl = baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json&duration=true";
         LOG.i("echo-danmaku builtin load title: " + safeLog(title)
                 + ", request episode: " + safeLog(episode)
                 + ", matched episode: " + safeLog(episodeMatch.title)
@@ -560,7 +564,19 @@ public class DanmakuApi {
                 if (!isCurrentSearch(ctx.seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
-                    if (!response.isSuccessful()) { lastMatchDiag = "接口 HTTP " + response.code(); ctx.fail(); return; }
+                    if (!response.isSuccessful()) {
+                        // comment 404 常见于服务端弹幕还没生成/缓存未就绪，隔 3 秒重试一次
+                        if (response.code() == 404 && retry < 1) {
+                            handler.postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    if (isCurrentSearch(ctx.seq) && !ctx.race.done)
+                                        loadBuiltinComment(ctx, baseUrl, title, episode, episodeMatch, retry + 1);
+                                }
+                            }, 3000L);
+                            return;
+                        }
+                        lastMatchDiag = hostOf(baseUrl) + " 接口 HTTP " + response.code(); ctx.fail(); return;
+                    }
                     final String xml = commentJsonToXml(body);
                     if (TextUtils.isEmpty(xml)) {
                         ctx.fail();
@@ -643,8 +659,16 @@ public class DanmakuApi {
     }
 
     private static String normalizeBaseUrl(String apiUrl) {
-        // 与微光/AVBox 一致：/87654321 段必须剥掉再拼 /api/v2/...，带上服务端回 502
+        // /87654321 是 token 段必须保留再拼 /api/v2/...（personal.43 实测：
+        // 自定义接口剥段后 search 能回、comment 回 404；带段拼法为服务主页 buildApiUrl 原样）
         return DanmakuMirrors.normalize(apiUrl);
+    }
+
+    /** 当前候选接口域名（面板状态显示，方便截图定位走的哪条接口） */
+    public static List<String> candidateHosts() {
+        List<String> hosts = new ArrayList<>();
+        for (String candidate : resolveCandidates()) hosts.add(hostOf(normalizeBaseUrl(candidate)));
+        return hosts;
     }
 
     private static String encode(String text) {

@@ -358,8 +358,12 @@ internal object DanmakuSearchApi {
         }
     }
 
-    /** /87654321 段拼 /api/v2 前剥掉，带上服务端回 502（与微光一致） */
-    private fun baseOf(url: String): String = url.trim().trimEnd('/').removeSuffix("/87654321")
+    /** /87654321 是 token 段必须保留；裸根地址自动补默认 token 段（旧版剥段存下的地址救回） */
+    private fun baseOf(url: String): String {
+        val text = url.trim().trimEnd('/')
+        val pathStart = text.indexOf('/', text.indexOf("://") + 3)
+        return if (pathStart < 0) "$text/87654321" else text
+    }
 
     private fun cleanTitle(raw: String): String = raw
         .replace(Regex("【[^】]*】"), "")

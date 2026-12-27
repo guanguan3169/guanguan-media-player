@@ -69,11 +69,18 @@ public final class DanmakuMirrors {
         return candidates;
     }
 
-    /** 与 DanmakuApi.normalizeBaseUrl 同口径：去尾斜杠、剥 /87654321 段 */
+    /**
+     * 与 DanmakuApi.normalizeBaseUrl 同口径：/87654321 是 LogVar 服务的 token 路径段，
+     * 拼 /api/v2 前必须保留（服务主页 buildApiUrl 即 '/' + token + path）；
+     * personal.43 前剥段导致自定义接口 comment 回 404、无弹幕。
+     * 裸根地址（无路径段，含旧版剥段后存下的地址）自动补默认 token 段救回。
+     */
     public static String normalize(String apiUrl) {
         String url = apiUrl == null ? "" : apiUrl.trim();
         while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
-        if (url.endsWith("/87654321")) url = url.substring(0, url.length() - "/87654321".length());
+        int scheme = url.indexOf("://");
+        int pathStart = scheme >= 0 ? url.indexOf('/', scheme + 3) : url.indexOf('/');
+        if (pathStart < 0) url = url + "/87654321";
         return url;
     }
 }

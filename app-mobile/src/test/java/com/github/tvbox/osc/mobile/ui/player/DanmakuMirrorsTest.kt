@@ -28,7 +28,7 @@ class DanmakuMirrorsTest {
         val candidates = DanmakuMirrors.buildCandidates("https://dm.taotu.ink", true)
         assertEquals(5, candidates.size)
         assertEquals("https://dm.taotu.ink", candidates.first())
-        assertEquals(1, candidates.count { DanmakuMirrors.normalize(it) == "https://dm.taotu.ink" })
+        assertEquals(1, candidates.count { DanmakuMirrors.normalize(it) == "https://dm.taotu.ink/87654321" })
     }
 
     @Test
@@ -52,12 +52,13 @@ class DanmakuMirrorsTest {
     }
 
     @Test
-    fun normalizeStripsRootSegmentAndTrailingSlashes() {
+    fun normalizeKeepsTokenSegmentAndAppendsBareRoot() {
         for (mirror in DanmakuMirrors.MIRRORS) {
             val normalized = DanmakuMirrors.normalize(mirror)
-            assertTrue(normalized, !normalized.endsWith("/87654321"))
+            assertTrue(normalized, normalized.endsWith("/87654321"))
             assertTrue(normalized, normalized.startsWith("https://"))
         }
-        assertEquals("https://example.com", DanmakuMirrors.normalize(" https://example.com/87654321/ "))
+        assertEquals("https://example.com/87654321", DanmakuMirrors.normalize(" https://example.com/87654321/ "))
+        assertEquals("https://example.com/87654321", DanmakuMirrors.normalize("https://example.com"))
     }
 }
