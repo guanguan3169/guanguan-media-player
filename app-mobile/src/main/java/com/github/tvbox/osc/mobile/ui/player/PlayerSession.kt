@@ -1374,6 +1374,28 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
 
     private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
+        // personal.44: 内置弹幕优先本地 LogVar 引擎直连平台，失败再落远程镜像/自定义兜底
+        if (DanmuHelper.isOpen() && DanmakuApi.isBuiltinEnabled()) {
+            LogvarDanmakuEngine.init(appContext)
+            danmakuStatus = "弹幕匹配中…（本地引擎）"
+            ioScope.launch {
+                val showName = captured.title.substringBefore(" · ").trim()
+                val episodeName = captured.title.substringAfter(" · ", "").trim()
+                val xml = runCatching { LogvarDanmakuEngine.autoMatch(showName, episodeName) }
+                    .onFailure { android.util.Log.w("DanmakuAuto", "local engine failed: ${it.message}") }
+                    .getOrNull()
+                main.post {
+                    if (this@PlayerSession.request !== captured) return@post
+                    if (!xml.isNullOrBlank()) useAutoMatchedDanmaku(xml)
+                    else autoMatchRemoteDanmaku(captured, matchKey)
+                }
+            }
+            return
+        }
+        autoMatchRemoteDanmaku(captured, matchKey)
+    }
+
+    private fun autoMatchRemoteDanmaku(captured: PlayRequest, matchKey: String) {
         if (!DanmakuApi.canSearch()) {
             val reason = if (!DanmuHelper.isOpen()) "弹幕开关已关闭" else "内置/自定义弹幕均未启用"
             danmakuStatus = reason

@@ -125,6 +125,8 @@ internal data class DanmakuSearchEpisode(
     val episodeId: Int,
     val title: String,
     val number: String,
+    /** 本地引擎分集 ID（lv2:episode:...），远程接口为空 */
+    val rawId: String = "",
 )
 
 /** 壳子弹幕搜索条目 */
@@ -247,14 +249,13 @@ internal object DanmakuSearchApi {
         } else {
             emptyList()
         }
-        // 没配自定义接口时用内置弹幕接口兜底，手动搜索也能用
-        return custom.ifEmpty {
-            if (DanmakuApi.isBuiltinEnabled()) {
-                listOf(DanmakuApiSource("builtin", "内置弹幕", DanmakuApi.BUILTIN_API))
-            } else {
-                emptyList()
-            }
+        // personal.44: 内置弹幕走本地 LogVar 引擎，排第一；自定义接口跟随
+        val builtin = if (DanmakuApi.isBuiltinEnabled()) {
+            listOf(DanmakuApiSource("builtin", "内置弹幕", LogvarDanmakuEngine.LOCAL_API_URL))
+        } else {
+            emptyList()
         }
+        return builtin + custom
     }
 
     /**
@@ -265,7 +266,22 @@ internal object DanmakuSearchApi {
      */
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
         withContext(Dispatchers.IO) {
-            val urls = if (source.id == "builtin") DanmakuApi.BUILTIN_MIRRORS.toList() else listOf(source.url)
+            if (source.id == "builtin") {
+                // 本地引擎直连平台；失败抛错显形，自定义接口仍可手动选
+                return@withContext LogvarDanmakuEngine.search(keyword).map { anime ->
+                    DanmakuSearchItem(
+                        animeId = anime.animeId,
+                        source = anime.source,
+                        title = anime.title,
+                        pic = anime.imageUrl,
+                        typeDescription = anime.typeDescription,
+                        episodeCount = anime.episodeCount,
+                        apiName = source.name,
+                        apiUrl = source.url,
+                    )
+                }
+            }
+            val urls = listOf(source.url)
             // personal.42: 并行竞速，慢接口（响应 10 秒+）不再串行拖住后面的；
             // 全失败逐条写清哪条地址什么错误
             val outcomes = coroutineScope {
@@ -320,6 +336,17 @@ internal object DanmakuSearchApi {
     /** GET {base}/api/v2/bangumi/{animeId} → 集数列表 */
     suspend fun detail(item: DanmakuSearchItem): List<DanmakuSearchEpisode> =
         withContext(Dispatchers.IO) {
+            if (item.apiUrl == LogvarDanmakuEngine.LOCAL_API_URL) {
+                return@withContext LogvarDanmakuEngine.detail(item.animeId, item.title)
+                    .mapIndexed { index, ep ->
+                        DanmakuSearchEpisode(
+                            episodeId = index,
+                            title = ep.title,
+                            number = ep.number,
+                            rawId = ep.episodeId,
+                        )
+                    }
+            }
             val url = "${baseOf(item.apiUrl)}/api/v2/bangumi/${item.animeId}"
             val body = httpGetWithRetry(url)
             val json = JSONObject(body)
@@ -340,9 +367,17 @@ internal object DanmakuSearchApi {
             list
         }
 
-    /** GET {base}/api/v2/comment/{episodeId}?format=xml → 弹幕 XML */
-    suspend fun commentXml(item: DanmakuSearchItem, episodeId: Int): String =
-        httpGetWithRetry("${baseOf(item.apiUrl)}/api/v2/comment/$episodeId?format=xml")
+    /** GET {base}/api/v2/comment/{episodeId}?format=xml → 弹幕 XML；本地引擎走 getCommentsById */
+    suspend fun commentXml(item: DanmakuSearchItem, episode: DanmakuSearchEpisode): String =
+        if (item.apiUrl == LogvarDanmakuEngine.LOCAL_API_URL) {
+            withContext(Dispatchers.IO) {
+                val xml = LogvarDanmakuEngine.commentsXml(episode.rawId, item.title, episode.title)
+                if (xml.isBlank()) throw IOException("该集 0 条弹幕")
+                xml
+            }
+        } else {
+            httpGetWithRetry("${baseOf(item.apiUrl)}/api/v2/comment/${episode.episodeId}?format=xml")
+        }
 
     /** 服务端对连续请求限流（HTTP 429）：按 1s/2s 退避重试两次 */
     private suspend fun httpGetWithRetry(url: String): String {
@@ -446,6 +481,7 @@ internal fun DanmakuSearchSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    remember { LogvarDanmakuEngine.init(context) }
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
@@ -687,7 +723,7 @@ internal fun DanmakuSearchSheet(
         scope.launch {
             try {
                 DanmakuToast.show(context, "正在加载弹幕...")
-                val xml = DanmakuSearchApi.commentXml(item, episode.episodeId)
+                val xml = DanmakuSearchApi.commentXml(item, episode)
                 session.loadDanmakuXml(xml)
                 delay(300)
                 onDismiss()
