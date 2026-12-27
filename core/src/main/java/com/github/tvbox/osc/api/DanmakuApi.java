@@ -31,7 +31,7 @@ import okhttp3.Response;
 
 public class DanmakuApi {
     private static final String TAG = DanmakuApi.class.getSimpleName();
-    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20);
+    private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(6);
     private static final int BUILTIN_MAX_RETRY = 2;
     private static final int EPISODE_QUERY_FULL = 0;
     private static final int EPISODE_QUERY_NUMBER = 1;
@@ -117,8 +117,8 @@ public class DanmakuApi {
 
     public static void search(String name, String episode, SearchCallback callback) {
         String apiUrl = getApiUrl();
-//        LOG.i("echo-danmaku search apiUrl: " + apiUrl);
-        if (TextUtils.isEmpty(apiUrl) || callback == null) return;
+        if (callback == null) return;
+        if (TextUtils.isEmpty(apiUrl)) { callback.onNotFound("弹幕接口为空（内置/自定义均未启用）"); return; }
         try {
             OkHttp.cancel(TAG);
             lastMatchDiag = "";
@@ -126,8 +126,12 @@ public class DanmakuApi {
 //            LOG.i("echo-danmaku search title: " + safeLog(name) + ", episode: " + safeLog(episode));
             if (!hasPlaceholder(apiUrl) && !isDanmakuSearchApi(apiUrl)) {
                 List<String> candidates = resolveCandidates();
-                if (candidates.isEmpty()) return;
-                searchBuiltinCandidate(candidates, 0, name, episode, callback, seq);
+                if (candidates.isEmpty()) { notifyNotFound(callback, seq); return; }
+                // personal.40: 镜像并行竞速，任一成功即用；串行最坏 5 接口×6 请求×20 秒静默数分钟
+                RaceState race = new RaceState(candidates.size());
+                for (int i = 0; i < candidates.size(); i++) {
+                    searchBuiltin(new BuiltinSearch(candidates, i, name, episode, callback, seq, race), 0, EPISODE_QUERY_NUMBER);
+                }
                 return;
             }
             newCall(apiUrl, name, episode).enqueue(new Callback() {
@@ -316,6 +320,13 @@ public class DanmakuApi {
     }
 
     /** 一次自动匹配的轮换上下文：当前接口整条链落空就换下一个候选 */
+    /** 镜像竞速共享状态：首个成功胜出，其余失败计数，全失败才报未找到 */
+    private static class RaceState {
+        final java.util.concurrent.atomic.AtomicInteger remaining;
+        volatile boolean done;
+        RaceState(int total) { remaining = new java.util.concurrent.atomic.AtomicInteger(total); }
+    }
+
     private static class BuiltinSearch {
         final List<String> candidates;
         final int index;
@@ -323,34 +334,48 @@ public class DanmakuApi {
         final String episode;
         final SearchCallback callback;
         final int seq;
+        final RaceState race;
 
         BuiltinSearch(List<String> candidates, int index, String name, String episode, SearchCallback callback, int seq) {
+            this(candidates, index, name, episode, callback, seq, new RaceState(1));
+        }
+
+        BuiltinSearch(List<String> candidates, int index, String name, String episode, SearchCallback callback, int seq, RaceState race) {
             this.candidates = candidates;
             this.index = index;
             this.name = name;
             this.episode = episode;
             this.callback = callback;
             this.seq = seq;
+            this.race = race;
         }
 
         String apiUrl() {
             return candidates.get(index);
         }
 
-        /** 当前接口失败/无匹配：有下一个候选就轮换，全试完才报未找到（写清试了几个接口） */
+        /** 当前接口失败/无匹配：竞速计数，全接口失败才报未找到（写清试了几个接口） */
         void fail() {
-            if (!isCurrentSearch(seq)) return;
-            if (index + 1 < candidates.size()) {
-                LOG.i("echo-danmaku mirror rotate " + (index + 1) + "/" + candidates.size()
-                        + " -> next, diag: " + lastMatchDiag);
-                searchBuiltinCandidate(candidates, index + 1, name, episode, callback, seq);
+            if (!isCurrentSearch(seq) || race.done) return;
+            if (race.remaining.decrementAndGet() > 0) {
+                LOG.i("echo-danmaku mirror race fail " + (index + 1) + "/" + candidates.size()
+                        + ", diag: " + lastMatchDiag);
                 return;
             }
+            race.done = true;
             if (candidates.size() > 1) {
                 String diag = lastMatchDiag;
                 lastMatchDiag = (TextUtils.isEmpty(diag) ? "" : diag + "，") + "试了" + candidates.size() + "个接口";
             }
             notifyNotFound(callback, seq);
+        }
+
+        /** 竞速胜出：只认第一个成功，取消其余在途请求 */
+        boolean win() {
+            if (race.done) return false;
+            race.done = true;
+            OkHttp.cancel(TAG);
+            return true;
         }
     }
 
@@ -511,11 +536,11 @@ public class DanmakuApi {
                         ctx.fail();
                         return;
                     }
-                    if (!isCurrentSearch(ctx.seq)) return;
+                    if (!isCurrentSearch(ctx.seq) || !ctx.win()) return;
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
-                            if (isCurrentSearch(ctx.seq)) ctx.callback.onFound(xml, title, episodeMatch.title);
+                            ctx.callback.onFound(xml, title, episodeMatch.title);
                         }
                     });
                 } catch (Throwable th) {

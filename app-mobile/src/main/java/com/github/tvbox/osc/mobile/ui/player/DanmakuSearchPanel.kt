@@ -697,6 +697,14 @@ internal fun DanmakuSearchSheet(
         // existing Search back button restores these controls without losing their state.
         if (!selectingEpisode) {
         // 搜索输入行：密集样式（32dp 高、圆角 6、字号 14）；接口源搜在网页里
+        if (session.danmakuStatus.isNotBlank()) {
+            Text(
+                text = session.danmakuStatus,
+                fontSize = 12.sp,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            )
+        }
         if (!apiTab) Row(
             Modifier
                 .fillMaxWidth()

@@ -191,6 +191,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     var hasDanmaku by mutableStateOf(false)
         private set
     var danmakuOn by mutableStateOf(DanmuHelper.isOpen())
+    /** 弹幕状态（面板显示）：已加载条数/来源或失败原因，有迹可查 */
+    var danmakuStatus by mutableStateOf("")
+        private set
         private set
     var subtitleOn by mutableStateOf(false)
         private set
@@ -1372,7 +1375,20 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
 
     private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
-        if (!DanmakuApi.canSearch()) return
+        if (!DanmakuApi.canSearch()) {
+            val reason = if (!DanmuHelper.isOpen()) "弹幕开关已关闭" else "内置/自定义弹幕均未启用"
+            danmakuStatus = reason
+            showAutoMatchToastOnce(matchKey, "未加载弹幕（$reason）")
+            return
+        }
+        danmakuStatus = "弹幕匹配中…"
+        // 看门狗：30 秒无结果必提示，不再静默（personal.39 镜像串行最坏数分钟无提示）
+        main.postDelayed({
+            if (this@PlayerSession.request === captured && autoMatchKey == matchKey && !hasDanmaku) {
+                danmakuStatus = "弹幕匹配超时（接口无响应）"
+                showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕（匹配超时，接口无响应）")
+            }
+        }, 30_000L)
         val showName = captured.title.substringBefore(" · ").trim()
         DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {
@@ -1381,10 +1397,15 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 useAutoMatchedDanmaku(url)
             }
 
-            override fun onNotFound() = showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕")
+            override fun onNotFound() {
+                danmakuStatus = "未找到匹配的弹幕"
+                showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕")
+            }
 
-            override fun onNotFound(reason: String) =
-                showAutoMatchToastOnce(matchKey, if (reason.isBlank()) "未找到匹配的弹幕" else "未找到匹配的弹幕（$reason）")
+            override fun onNotFound(reason: String) {
+                danmakuStatus = if (reason.isBlank()) "未找到匹配的弹幕" else "未找到匹配的弹幕（$reason）"
+                showAutoMatchToastOnce(matchKey, danmakuStatus)
+            }
         })
     }
 
@@ -1421,7 +1442,12 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
      * 自动匹配/搜索选中「已加载」；0 条不提示。
      */
     private fun showLoadedToast(count: Int, autoLoad: Boolean = false) {
-        if (count <= 0) return
+        if (count <= 0) {
+            danmakuStatus = "未找到有效弹幕（0 条）"
+            DanmakuToast.show(appContext, danmakuStatus)
+            return
+        }
+        danmakuStatus = "已加载 $count 条弹幕"
         val text = if (autoLoad) "已自动加载 $count 条弹幕" else "已加载 $count 条弹幕"
         android.util.Log.i("DanmakuToast", text)
         DanmakuToast.show(appContext, text)
