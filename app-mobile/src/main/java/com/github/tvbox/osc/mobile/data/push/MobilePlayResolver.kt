@@ -388,7 +388,7 @@ object MobilePlayResolver {
             fun com.github.tvbox.osc.bean.ParseBean.snapshot() = Parser(name.orEmpty(), url.orEmpty(), type, ext.orEmpty(), click.orEmpty())
             val api = ApiConfig.get()
             val shell = ShellParseStore.load().filter { it.enabled }
-                .map { Parser(it.name, it.url, it.type, shell = true) }
+                .map { Parser(it.name, it.url, it.type, it.ext, it.click, shell = true) }
             return Configuration(
                 api.parseBeanList.orEmpty().map { it.snapshot() },
                 api.defaultParse?.snapshot(),

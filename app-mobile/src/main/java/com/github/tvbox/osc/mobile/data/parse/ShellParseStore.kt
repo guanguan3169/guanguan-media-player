@@ -13,6 +13,10 @@ data class ShellParser(
     /** 0 网页嗅探 1 JSON，与接口 parses 的 type 同义 */
     val type: Int = 0,
     val enabled: Boolean = true,
+    /** 与接口 parses 的 ext 同义：JSON，可含 flag 与 header（UA/Referer 等），决定解析服务给的清晰度 */
+    val ext: String = "",
+    /** 与接口 parses 的 click 同义：网页解析要点的选择器/脚本 */
+    val click: String = "",
 )
 
 /** 壳子解析与接口解析的调用先后 */
@@ -39,6 +43,8 @@ object ShellParseStore {
                 url = url,
                 type = item.optInt("type", 0).coerceIn(0, 1),
                 enabled = item.optBoolean("enabled", true),
+                ext = item.optString("ext"),
+                click = item.optString("click"),
             )
         }
     }.getOrDefault(emptyList())
@@ -52,7 +58,9 @@ object ShellParseStore {
                     .put("name", parser.name)
                     .put("url", parser.url)
                     .put("type", parser.type)
-                    .put("enabled", parser.enabled),
+                    .put("enabled", parser.enabled)
+                    .put("ext", parser.ext)
+                    .put("click", parser.click),
             )
         }
         Hawk.put(KEY_LIST, array.toString())
@@ -66,6 +74,6 @@ object ShellParseStore {
             Hawk.put(KEY_PRIORITY, value.name)
         }
 
-    fun create(name: String, url: String, type: Int) =
-        ShellParser(UUID.randomUUID().toString(), name, url, type, enabled = true)
+    fun create(name: String, url: String, type: Int, ext: String = "", click: String = "") =
+        ShellParser(UUID.randomUUID().toString(), name, url, type, enabled = true, ext = ext, click = click)
 }

@@ -104,4 +104,13 @@ class MobileWebSniffRulesTest {
             )),
         )
     }
+
+    @Test fun qualityScoreRanksResolutionHints() {
+        assertEquals(2160, MobileWebSniffRules.qualityScore("https://cdn.example/2160p/index.m3u8"))
+        assertEquals(2160, MobileWebSniffRules.qualityScore("https://cdn.example/movie_4k.m3u8"))
+        assertEquals(1440, MobileWebSniffRules.qualityScore("https://cdn.example/2560x1440/index.m3u8"))
+        assertEquals(1080, MobileWebSniffRules.qualityScore("https://cdn.example/1080/index.m3u8"))
+        assertEquals(0, MobileWebSniffRules.qualityScore("https://cdn.example/master.m3u8"))
+        assertEquals(0, MobileWebSniffRules.qualityScore("https://hdcdn.example/master.m3u8"))
+    }
 }

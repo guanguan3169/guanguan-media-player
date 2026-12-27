@@ -22,6 +22,8 @@ public final class MobileDecodeTrackSelector extends DefaultTrackSelector {
 
     public MobileDecodeTrackSelector(Context context) {
         super(context);
+        // master 清单多档时直接选最高支持档，不让 ABR 从低档慢慢爬（解析出 4K 却播 2K 的一环）
+        setParameters(buildUponParameters().setForceHighestSupportedBitrate(true));
     }
 
     public void setDecodeModes(int audioMode, int videoMode) {

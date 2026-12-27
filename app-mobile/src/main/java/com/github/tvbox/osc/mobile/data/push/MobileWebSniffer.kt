@@ -144,6 +144,12 @@ object MobileWebSniffer {
             Thread(runnable, "mobile-web-detector").apply { isDaemon = true }
         }
         private val timeout = Runnable { fail("未找到可播放的视频，网页可能需要登录、验证或专用推送源") }
+        // 网页解析常多档并存（先低档后高档）：首个候选后短暂收集，选最高清晰度档，不拿首个就走
+        private var best: Result? = null
+        private var bestScore = -1
+        private val settle = Runnable {
+            best?.let { if (active.get()) result.complete(it) }
+        }
 
         fun start(url: String, headers: Map<String, String>) {
             handler.postDelayed(timeout, timeoutMs)
@@ -151,7 +157,10 @@ object MobileWebSniffer {
         }
 
         private fun fail(message: String) {
-            if (active.get()) result.completeExceptionally(IOException(message))
+            if (!active.get() || result.isCompleted) return
+            val found = best
+            if (found != null) result.complete(found)
+            else result.completeExceptionally(IOException(message))
         }
 
         private fun isAd(url: String): Boolean = rules.isAd(url)
@@ -178,9 +187,25 @@ object MobileWebSniffer {
                     handler.post {
                         if (!active.get() || result.isCompleted || browser.failed || browser.closed) return@post
                         val cookie = CookieManager.getInstance().getCookie(candidate)
-                        result.complete(Result(candidate, MobileWebSniffRules.playbackHeaders(
+                        val found = Result(candidate, MobileWebSniffRules.playbackHeaders(
                             browser.initialUrl, candidate, page, browser.headers, headers, browser.userAgent, cookie,
-                        )))
+                        ))
+                        val score = MobileWebSniffRules.qualityScore(candidate)
+                        if (score >= 2160) {
+                            handler.removeCallbacks(settle)
+                            result.complete(found)
+                        } else if (score > bestScore) {
+                            best = found
+                            bestScore = score
+                            if (score > 0) {
+                                // 已有明确档位：等 1.5 秒看有没有更高档
+                                handler.removeCallbacks(settle)
+                                handler.postDelayed(settle, 1_500)
+                            } else if (bestScore == 0 && handler.hasCallbacks(settle).not()) {
+                                // 看不出档位（多为 master 清单）：短等 600ms，仍无更高档就用它
+                                handler.postDelayed(settle, 600)
+                            }
+                        }
                     }
                 }
             } catch (_: RejectedExecutionException) {
@@ -300,7 +325,7 @@ object MobileWebSniffer {
                     return true
                 }
             }
-            view.layout(0, 0, 1280, 720)
+            view.layout(0, 0, 3840, 2160)
             view.loadUrl(url, headers)
             browser.poll = scope.launch {
                 while (isActive && active.get() && !result.isCompleted && !browser.failed && !browser.closed) {
@@ -414,6 +439,7 @@ object MobileWebSniffer {
         }
 
         fun close() {
+            handler.removeCallbacks(settle)
             active.set(false)
             result.cancel()
             handler.removeCallbacksAndMessages(null)

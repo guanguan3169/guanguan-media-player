@@ -66,6 +66,19 @@ internal object MobileWebSniffRules {
         return true
     }
 
+    /** 地址里能看出的清晰度档位（高为好）；看不出记 0。网页解析多档并存时选最高档。 */
+    fun qualityScore(value: String): Int {
+        val text = value.lowercase(Locale.ROOT)
+        return when {
+            Regex("(?:^|[^0-9])(?:2160|3840)(?:[^0-9]|$)|(?<![a-z0-9])(?:4k|uhd)(?![a-z0-9])").containsMatchIn(text) -> 2160
+            Regex("(?:^|[^0-9])(?:1440|2560)(?:[^0-9]|$)|(?<![a-z0-9])(?:2k|qhd)(?![a-z0-9])").containsMatchIn(text) -> 1440
+            Regex("(?:^|[^0-9])(?:1080|1920)(?:[^0-9]|$)|(?<![a-z0-9])fhd(?![a-z0-9])").containsMatchIn(text) -> 1080
+            Regex("(?:^|[^0-9])(?:720|1280)(?:[^0-9]|$)|(?<![a-z0-9])hd(?![a-z0-9])").containsMatchIn(text) -> 720
+            Regex("(?:^|[^0-9])(?:480|854)(?:[^0-9]|$)|(?<![a-z0-9])sd(?![a-z0-9])").containsMatchIn(text) -> 480
+            else -> 0
+        }
+    }
+
     fun hasMediaExtension(value: String): Boolean {
         if (!allowsMediaCandidate(value)) return false
         if (value.startsWith("rtmp://", true) || value.startsWith("rtmps://", true)) return true

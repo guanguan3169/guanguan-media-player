@@ -199,12 +199,12 @@ fun ParseConfigScreen(onBack: () -> Unit) {
         ParseEditDialog(
             initial = initial,
             onDismiss = { adding = false; editing = null },
-            onSave = { name, url, type ->
+            onSave = { name, url, type, ext, click ->
                 if (initial == null) {
-                    commit(parsers + ShellParseStore.create(name, url, type))
+                    commit(parsers + ShellParseStore.create(name, url, type, ext, click))
                     Toast.makeText(context, "已添加解析「$name」", Toast.LENGTH_SHORT).show()
                 } else {
-                    commit(parsers.map { if (it.id == initial.id) it.copy(name = name, url = url, type = type) else it })
+                    commit(parsers.map { if (it.id == initial.id) it.copy(name = name, url = url, type = type, ext = ext, click = click) else it })
                 }
                 adding = false
                 editing = null
@@ -234,12 +234,14 @@ fun ParseConfigScreen(onBack: () -> Unit) {
 private fun ParseEditDialog(
     initial: ShellParser?,
     onDismiss: () -> Unit,
-    onSave: (name: String, url: String, type: Int) -> Unit,
+    onSave: (name: String, url: String, type: Int, ext: String, click: String) -> Unit,
 ) {
     val context = LocalContext.current
     var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
     var url by remember(initial?.id) { mutableStateOf(initial?.url.orEmpty()) }
     var type by remember(initial?.id) { mutableStateOf(initial?.type ?: 0) }
+    var ext by remember(initial?.id) { mutableStateOf(initial?.ext.orEmpty()) }
+    var click by remember(initial?.id) { mutableStateOf(initial?.click.orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "添加解析" else "编辑解析") },
@@ -259,6 +261,10 @@ private fun ParseEditDialog(
                     selected = type,
                     onSelect = { type = it },
                 )
+                Spacer(Modifier.height(10.dp))
+                SettingsTextField(value = ext, onValueChange = { ext = it }, placeholder = "ext（可选，和接口里一样填，如 {\"header\":{\"User-Agent\":\"...\"}}）")
+                Spacer(Modifier.height(10.dp))
+                SettingsTextField(value = click, onValueChange = { click = it }, placeholder = "click（可选，和接口里一样填）")
             }
         },
         confirmButton = {
@@ -268,7 +274,7 @@ private fun ParseEditDialog(
                     Toast.makeText(context, "解析地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
                     return@TextButton
                 }
-                onSave(name.trim().ifBlank { "解析" }, cleanUrl, type)
+                onSave(name.trim().ifBlank { "解析" }, cleanUrl, type, ext.trim(), click.trim())
             }) { Text(if (initial == null) "添加" else "保存") }
         },
         dismissButton = {
