@@ -188,7 +188,7 @@ public class DanmuHelper {
 
     /** 特效弹幕总开关：关掉后所有弹幕都按普通样式画 */
     public static boolean isEffectEnabled() {
-        return Hawk.get(HawkConfig.DANMU_EFFECT_ENABLED, true);
+        return false; // personal.35: 特效弹幕已去掉
     }
 
     public static void setEffectEnabled(boolean enabled) {

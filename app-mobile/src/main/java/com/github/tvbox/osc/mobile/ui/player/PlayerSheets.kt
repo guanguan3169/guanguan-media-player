@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
-import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuEffectsSettings
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
 import com.github.tvbox.osc.player.TrackInfoBean
@@ -78,7 +77,6 @@ enum class PlayerSheet {
     Cast,
     DanmakuSearch,
     DanmakuSettings,
-    DanmakuStyle,
     DanmakuDelay,
     Scale,
     Engine,
@@ -244,20 +242,9 @@ internal fun PlayerSheets(
             visible = visible,
             onDismiss = onDismiss,
         ) {
-            DanmakuSettingsContent(session = session, onOpenStyle = { onOpenSheet(PlayerSheet.DanmakuStyle) })
+            DanmakuSettingsContent(session = session)
         }
 
-        PlayerSheet.DanmakuStyle -> PlayerPanel(
-            "弹幕外观",
-            subtitle = "配色、色池与字体，改动即时生效",
-            anchorTop = sheetAnchorTop,
-            visible = visible,
-            onBack = { onOpenSheet(PlayerSheet.DanmakuSettings) },
-            onDismiss = onDismiss,
-        ) {
-            val style = com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState { session.refreshDanmakuStyle() }
-            com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStyleEditor(style, Modifier.padding(horizontal = 8.dp))
-        }
 
         PlayerSheet.DanmakuDelay -> PlayerPanel(
             "弹幕时延",
@@ -492,7 +479,7 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
 
 /** 弹幕设置：开关 + 带重置的滑条，拖动实时预览、松手持久化 */
 @Composable
-private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Unit) {
+private fun DanmakuSettingsContent(session: PlayerSession) {
     val scheme = MaterialTheme.colorScheme
     val style = com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState { session.refreshDanmakuStyle() }
     // 拖动期间的全部当前值：任何一根滑条变化都用整组值做引擎预览
@@ -533,13 +520,6 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
                 else com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_ORIGINAL,
             )
         }
-        PanelRow(
-            title = "外观、色池与字体",
-            detail = com.github.tvbox.osc.mobile.ui.danmaku.DanmakuFontStore.nameOf(style.font),
-            icon = androidx.compose.material.icons.Icons.Rounded.Palette,
-            onClick = onOpenStyle,
-        )
-        DanmakuEffectsSettings(onChanged = { session.refreshDanmakuStyle() })
 
         ProSettingSlider(
             label = "显示行数",

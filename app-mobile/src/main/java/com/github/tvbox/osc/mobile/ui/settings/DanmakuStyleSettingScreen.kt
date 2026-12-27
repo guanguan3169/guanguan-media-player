@@ -21,26 +21,61 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.api.DanmakuApi
-import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStyleEditor
-import com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState
+import com.github.tvbox.osc.player.danmu.DanmuStyle
+import com.github.tvbox.osc.util.DanmuHelper
 import com.orhanobut.hawk.Hawk
 
-/** 设置 → 弹幕外观：配色、色池、渐变、字体；下方弹幕来源三项（personal.34 简化） */
+/** 设置 → 弹幕外观：goodboy 式简化（personal.35），下方弹幕来源三项 */
 @Composable
 fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
-    val state = rememberDanmakuStyleState()
-    SettingsPage(
-        title = "弹幕外观",
-        onBack = onBack,
-        intro = "配色、色池、渐变、字体和描边；正在播放的弹幕下次重绘时生效，播放器弹幕面板里也能改。",
-        actions = { SettingsTopAction("恢复默认", onClick = { state.reset() }) },
-    ) {
-        SettingsGroup {
-            SettingsBlock(divider = false) {
-                DanmakuStyleEditor(state, showReset = false)
+    var open by remember { mutableStateOf(DanmuHelper.isOpen()) }
+    var random by remember { mutableStateOf(DanmuHelper.useRandomColor()) }
+    var gradient by remember { mutableStateOf(DanmuHelper.useGradientColor()) }
+    var speed by remember { mutableStateOf(DanmuHelper.getSpeed()) }
+    var sizeGear by remember { mutableStateOf((DanmuHelper.getSizeScale() * 10).toInt().coerceIn(6, 20)) }
+    var lines by remember { mutableStateOf(DanmuHelper.getMaxLine()) }
+    var alphaPct by remember { mutableStateOf((DanmuHelper.getAlpha() * 100).toInt().coerceIn(10, 100)) }
+    var stroke by remember { mutableStateOf(DanmuHelper.getStroke()) }
+    var pickingSpeed by remember { mutableStateOf(false) }
+    val speeds = listOf(0.5f to "很慢", 1.0f to "慢", 1.5f to "适中", 2.0f to "快", 2.5f to "很快")
+    SettingsPage(title = "弹幕外观", onBack = onBack) {
+        SettingsGroup("弹幕样式") {
+            SettingsSwitchRow(title = "弹幕开关", subtitle = "关闭后不加载也不显示任何弹幕",
+                icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Pink, checked = open,
+                onCheckedChange = { open = it; DanmuHelper.setOpen(it) })
+            SettingsSwitchRow(title = "随机", subtitle = "每条弹幕随机颜色",
+                icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Purple, checked = random,
+                onCheckedChange = { random = it; if (it) gradient = false; DanmuHelper.setRandomColor(it) })
+            SettingsSwitchRow(title = "渐变彩色", subtitle = "开为渐变彩色，关为白色",
+                icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Orange, checked = gradient,
+                onCheckedChange = { gradient = it; if (it) random = false; DanmuHelper.setGradientColor(it) })
+            SettingsRow(title = "弹幕速度", icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Blue,
+                value = speeds.minByOrNull { kotlin.math.abs(it.first - speed) }?.second ?: "适中",
+                onClick = { pickingSpeed = true })
+            SettingsBlock {
+                SettingsSlider(title = "弹幕大小", valueLabel = "$sizeGear 档", value = sizeGear.toFloat(),
+                    range = 6f..20f, steps = 13,
+                    onValueChange = { sizeGear = it.toInt(); DanmuHelper.setSizeScale(sizeGear / 10f) })
+                SettingsSlider(title = "弹幕行数", valueLabel = "$lines 行", value = lines.toFloat(),
+                    range = 1f..15f, steps = 13,
+                    onValueChange = { lines = it.toInt(); DanmuHelper.setMaxLine(lines) })
+                SettingsSlider(title = "弹幕透明度", valueLabel = "$alphaPct%", value = alphaPct.toFloat(),
+                    range = 10f..100f, steps = 17,
+                    onValueChange = { alphaPct = it.toInt(); DanmuHelper.setAlpha(alphaPct / 100f) })
+                SettingsSlider(title = "弹幕描边", valueLabel = "$stroke", value = stroke.toFloat(),
+                    range = 0f..8f, steps = 7,
+                    onValueChange = { stroke = it.toInt(); DanmuHelper.setStroke(stroke) })
             }
         }
         DanmakuSourceGroup()
+    }
+    if (pickingSpeed) {
+        AlertDialog(onDismissRequest = { pickingSpeed = false }, title = { Text("弹幕速度") },
+            text = { Column { speeds.forEach { (v, label) ->
+                SettingsRadioRow(title = label, selected = kotlin.math.abs(v - speed) < 0.01f,
+                    onClick = { speed = v; DanmuHelper.setSpeed(v); pickingSpeed = false })
+            } } },
+            confirmButton = { TextButton(onClick = { pickingSpeed = false }) { Text("取消") } })
     }
 }
 
