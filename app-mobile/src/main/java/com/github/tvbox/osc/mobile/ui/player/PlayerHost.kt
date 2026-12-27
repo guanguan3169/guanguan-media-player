@@ -142,7 +142,6 @@ import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
-import com.github.tvbox.osc.mobile.ui.danmaku.warmDanmakuAvatars
 import com.github.tvbox.osc.util.PlayerHelper
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -314,10 +313,6 @@ fun PlayerHost(
         if (PlaybackPrefs.autoFullscreen && !currentFullscreen && !pip) onToggleFullscreen()
     }
 
-    // 演员头像先抓好，徽章弹幕直接取位图
-    LaunchedEffect(tmdbCast) {
-        warmDanmakuAvatars(context, tmdbCast)
-    }
 
     // 影院样式的 ⋯ 菜单打开期间不自动隐藏控件
     var chromeMenuOpen by remember { mutableStateOf(false) }
