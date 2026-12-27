@@ -1374,7 +1374,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
         if (!DanmakuApi.canSearch()) return
         val showName = captured.title.substringBefore(" · ").trim()
-        DanmakuApi.search(showName, episodeQuery(captured.title.substringAfter(" · ", "")), object : DanmakuApi.SearchCallback {
+        DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {
                 // 还在播这一集才挂，防止快速切集后旧匹配回来
                 if (this@PlayerSession.request !== captured) return
@@ -1382,6 +1382,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             }
 
             override fun onNotFound() = showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕")
+
+            override fun onNotFound(reason: String) =
+                showAutoMatchToastOnce(matchKey, if (reason.isBlank()) "未找到匹配的弹幕" else "未找到匹配的弹幕（$reason）")
         })
     }
 

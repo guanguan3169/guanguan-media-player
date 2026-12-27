@@ -33,12 +33,15 @@ public class DanmakuApi {
     private static final String TAG = DanmakuApi.class.getSimpleName();
     private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20);
     private static final int BUILTIN_MAX_RETRY = 2;
-    private static final int EPISODE_QUERY_NUMBER = 0;
-    private static final int EPISODE_QUERY_EMPTY = 1;
+    private static final int EPISODE_QUERY_FULL = 0;
+    private static final int EPISODE_QUERY_NUMBER = 1;
+    private static final int EPISODE_QUERY_EMPTY = 2;
     /** 内置弹幕接口兜底（与微光/寻影同款 LogVar 服务），自定义/接口配置优先 */
     public static final String BUILTIN_API = "https://logvardanmu.konfan.cn/87654321";
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final AtomicInteger searchSeq = new AtomicInteger();
+    /** 最近一次内置匹配的诊断：搜到几部/几集、卡在哪步，失败 toast 用 */
+    private static volatile String lastMatchDiag = "";
 
     public interface SearchCallback {
         void onFound(String url);
@@ -49,6 +52,11 @@ public class DanmakuApi {
         }
 
         default void onNotFound() {
+        }
+
+        /** 匹配失败原因（搜到几部/卡在哪步），壳层 toast 显形用 */
+        default void onNotFound(String reason) {
+            onNotFound();
         }
     }
 
@@ -360,7 +368,7 @@ public class DanmakuApi {
                 if (!isCurrentSearch(seq)) return;
                 try {
                     String body = response.body() == null ? "" : response.body().string();
-                    String animeId = findAnimeId(body);
+                    String animeId = findAnimeId(body, name);
                     if (TextUtils.isEmpty(animeId)) {
                         if (notifyOnEmpty) notifyNotFound(callback, seq);
                         return;
@@ -447,10 +455,11 @@ public class DanmakuApi {
 
     private static void notifyNotFound(SearchCallback callback, int seq) {
         if (callback == null || !isCurrentSearch(seq)) return;
+        final String reason = lastMatchDiag;
         handler.post(new Runnable() {
             @Override
             public void run() {
-                if (isCurrentSearch(seq)) callback.onNotFound();
+                if (isCurrentSearch(seq)) callback.onNotFound(reason);
             }
         });
     }
@@ -507,28 +516,55 @@ public class DanmakuApi {
 
     private static String getEpisodeQuery(String episode, int queryMode) {
         if (queryMode == EPISODE_QUERY_EMPTY) return "";
+        if (queryMode == EPISODE_QUERY_FULL) return episode == null ? "" : episode.trim();
         int number = extractNumber(episode);
         return number > 0 ? String.valueOf(number) : "";
     }
 
     private static int getNextEpisodeQueryMode(String episode, int queryMode) {
+        if (queryMode == EPISODE_QUERY_FULL && !TextUtils.isEmpty(getEpisodeQuery(episode, EPISODE_QUERY_FULL))) {
+            return EPISODE_QUERY_NUMBER;
+        }
         if (queryMode == EPISODE_QUERY_NUMBER && !TextUtils.isEmpty(getEpisodeQuery(episode, EPISODE_QUERY_NUMBER))) {
             return EPISODE_QUERY_EMPTY;
         }
         return -1;
     }
 
-    private static String findAnimeId(String body) throws Exception {
+    private static String findAnimeId(String body, String name) throws Exception {
         JSONObject object = new JSONObject(body);
         JSONArray array = object.optJSONArray("animes");
         if (array == null) array = object.optJSONArray("anime");
         if (array == null) array = object.optJSONArray("data");
-        if (array == null || array.length() <= 0) return "";
-        JSONObject item = array.optJSONObject(0);
-        if (item == null) return "";
-        String id = item.optString("animeId", "");
-        if (TextUtils.isEmpty(id)) id = item.optString("id", "");
-        return id;
+        if (array == null || array.length() <= 0) {
+            lastMatchDiag = "搜到0部，片名没匹配上";
+            return "";
+        }
+        lastMatchDiag = "搜到" + array.length() + "部";
+        String target = normalizeTitle(name);
+        String bestId = "";
+        int bestScore = -1;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("animeId", "");
+            if (TextUtils.isEmpty(id)) id = item.optString("id", "");
+            if (TextUtils.isEmpty(id)) continue;
+            String title = normalizeTitle(firstString(item, "animeTitle", "title", "name"));
+            int score = 0;
+            if (!TextUtils.isEmpty(target) && title.equals(target)) score = 100;
+            else if (!TextUtils.isEmpty(target) && (title.contains(target) || target.contains(title))) score = 60;
+            else score = commonPrefix(target, title);
+            if (score > bestScore) { bestScore = score; bestId = id; }
+        }
+        return bestId;
+    }
+
+    private static int commonPrefix(String a, String b) {
+        int n = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < n && a.charAt(i) == b.charAt(i)) i++;
+        return i;
     }
 
     private static EpisodeMatch findEpisode(String body, String episode) throws Exception {
@@ -537,12 +573,43 @@ public class DanmakuApi {
 
     private static EpisodeMatch findEpisode(String body, String episode, boolean allowMovieFallback) throws Exception {
         JSONObject object = new JSONObject(body);
-        EpisodeList episodeList = findEpisodeList(object);
-        JSONArray episodes = episodeList == null ? null : episodeList.episodes;
-        if (episodes == null || episodes.length() <= 0) return null;
-        int targetNumber = extractNumber(episode);
-        EpisodeMatch first = null;
-        EpisodeMatch firstMandarin = null;
+        List<EpisodeMatch> candidates = collectEpisodes(object);
+        int animeCount = countAnimes(object);
+        lastMatchDiag = "搜到" + animeCount + "部/" + candidates.size() + "集";
+        if (candidates.isEmpty()) {
+            lastMatchDiag += "，无集列表";
+            return null;
+        }
+        EpisodeMatch best = pickBestEpisode(candidates, episode, allowMovieFallback && isMovieType(object));
+        if (best == null) lastMatchDiag += "，集号对不上（目标：" + episode + "）";
+        return best;
+    }
+
+    /** 收集所有番剧下的集（旧实现只看第一部，选错番就全落空） */
+    private static List<EpisodeMatch> collectEpisodes(JSONObject object) {
+        List<EpisodeMatch> list = new ArrayList<>();
+        collectFrom(object, list);
+        JSONObject bangumi = object.optJSONObject("bangumi");
+        if (bangumi != null) collectFrom(bangumi, list);
+        JSONArray animes = object.optJSONArray("animes");
+        if (animes == null) animes = object.optJSONArray("anime");
+        if (animes == null) animes = object.optJSONArray("data");
+        if (animes != null) {
+            for (int i = 0; i < animes.length(); i++) {
+                JSONObject item = animes.optJSONObject(i);
+                if (item == null) continue;
+                collectFrom(item, list);
+                JSONObject inner = item.optJSONObject("bangumi");
+                if (inner != null) collectFrom(inner, list);
+            }
+        }
+        return list;
+    }
+
+    private static void collectFrom(JSONObject object, List<EpisodeMatch> list) {
+        JSONArray episodes = object.optJSONArray("episodes");
+        if (episodes == null) return;
+        String animeTitle = firstString(object, "animeTitle", "title", "name");
         for (int i = 0; i < episodes.length(); i++) {
             JSONObject item = episodes.optJSONObject(i);
             if (item == null) continue;
@@ -550,17 +617,64 @@ public class DanmakuApi {
             if (TextUtils.isEmpty(id)) continue;
             String title = firstString(item, "episodeTitle", "title", "name");
             int number = parseEpisodeNumber(firstString(item, "episodeNumber", "number", "sort"));
-            EpisodeMatch match = new EpisodeMatch(id, title, number);
-            if (first == null) first = match;
-            if (firstMandarin == null && isMandarinTitle(title)) firstMandarin = match;
-            if (!TextUtils.isEmpty(episode) && !TextUtils.isEmpty(title) && title.contains(episode)) {
-                return match;
-            }
-            if (targetNumber > 0 && number == targetNumber) return match;
-            if (targetNumber > 0 && extractNumber(title) == targetNumber) return match;
+            list.add(new EpisodeMatch(id, title, number, animeTitle));
         }
-        if (TextUtils.isEmpty(episode)) return first;
-        if (allowMovieFallback && episodeList.isMovie) return firstMandarin == null ? first : firstMandarin;
+    }
+
+    private static int countAnimes(JSONObject object) {
+        JSONArray animes = object.optJSONArray("animes");
+        if (animes == null) animes = object.optJSONArray("anime");
+        if (animes == null) animes = object.optJSONArray("data");
+        if (animes != null) return animes.length();
+        return object.optJSONArray("episodes") != null || object.optJSONObject("bangumi") != null ? 1 : 0;
+    }
+
+    /**
+     * 打分选集：日期相同最强，其次期数+上中下、标题包含、集号相等；
+     * 都对不上时退到集号最接近的一集（同番内），不直接放弃。
+     */
+    private static EpisodeMatch pickBestEpisode(List<EpisodeMatch> candidates, String episode, boolean movieFallback) {
+        if (candidates.isEmpty()) return null;
+        if (TextUtils.isEmpty(episode)) return candidates.get(0);
+        int target = extractNumber(episode);
+        String targetPart = partMark(episode);
+        String targetDate = dateKey(episode);
+        String targetNorm = normalizeTitle(episode);
+        EpisodeMatch best = null;
+        int bestScore = -1;
+        EpisodeMatch closest = null;
+        int closestDiff = Integer.MAX_VALUE;
+        for (EpisodeMatch match : candidates) {
+            int score = 0;
+            String title = match.title == null ? "" : match.title;
+            int titleNumber = extractNumber(title);
+            String titlePart = partMark(title);
+            String titleDate = dateKey(title);
+            if (!TextUtils.isEmpty(targetDate) && targetDate.equals(titleDate)) score += 100;
+            if (target > 0 && titleNumber == target) score += 60;
+            if (target > 0 && match.number == target) score += 40;
+            if (!TextUtils.isEmpty(targetPart) && targetPart.equals(titlePart)) score += 30;
+            if (!TextUtils.isEmpty(targetPart) && !TextUtils.isEmpty(titlePart) && !targetPart.equals(titlePart)) score -= 50;
+            if (!TextUtils.isEmpty(targetNorm) && normalizeTitle(title).contains(targetNorm)) score += 80;
+            if (isMandarinTitle(title)) score += 2;
+            if (score > bestScore) { bestScore = score; best = match; }
+            int num = titleNumber > 0 ? titleNumber : match.number;
+            if (target > 0 && num > 0) {
+                int diff = Math.abs(num - target);
+                if (!TextUtils.isEmpty(targetPart) && !targetPart.equals(titlePart)) diff += 1;
+                if (diff < closestDiff) { closestDiff = diff; closest = match; }
+            }
+        }
+        if (bestScore >= 40) return best;
+        if (movieFallback) {
+            for (EpisodeMatch match : candidates) if (isMandarinTitle(match.title)) return match;
+            return candidates.get(0);
+        }
+        // 容错兜底：集号最接近的一集（差不超过2），宁可差一期也别没弹幕
+        if (closest != null && closestDiff <= 2) {
+            LOG.i("echo-danmaku closest fallback: " + safeLog(closest.title) + " diff=" + closestDiff);
+            return closest;
+        }
         return null;
     }
 
@@ -689,19 +803,60 @@ public class DanmakuApi {
         }
     }
 
+    /**
+     * 集号提取（容错）：先认「第N集/期/话」，再摘掉日期（2026-11-05 / 20261105）和年份，
+     * 最后取第一个合理数字。旧实现把所有数字拼起来，综艺「2026-11-05 第4期上」会变成 202611054。
+     */
     private static int extractNumber(String text) {
         if (TextUtils.isEmpty(text)) return -1;
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (Character.isDigit(ch)) builder.append(ch);
-        }
-        if (builder.length() == 0) return -1;
-        try {
-            return Integer.parseInt(builder.toString());
-        } catch (Throwable th) {
-            return -1;
-        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("第\\s*(\\d{1,4})\\s*[集期话回]").matcher(text);
+        if (m.find()) return parseIntSafe(m.group(1));
+        String cleaned = text
+                .replaceAll("(?:19|20)\\d{2}[-/.年]\\d{1,2}[-/.月]\\d{1,2}日?", " ")
+                .replaceAll("(?:19|20)\\d{6}", " ")
+                .replaceAll("\\b(?:19|20)\\d{2}\\b", " ")
+                .replaceAll("(?i)\\b(?:1080|720|480|2160|4k|8k)p?\\b", " ");
+        m = java.util.regex.Pattern.compile("(?i)(?:EP|E)\\s*(\\d{1,4})(?!\\d)").matcher(cleaned);
+        if (m.find()) return parseIntSafe(m.group(1));
+        m = java.util.regex.Pattern.compile("(?<!\\d)(\\d{1,4})(?!\\d)").matcher(cleaned);
+        if (m.find()) return parseIntSafe(m.group(1));
+        return -1;
+    }
+
+    private static int parseIntSafe(String value) {
+        try { return Integer.parseInt(value); } catch (Throwable th) { return -1; }
+    }
+
+    /** 上/中/下标记：综艺一期拆上下，集号相同靠它区分；无标记返回空 */
+    private static String partMark(String text) {
+        if (TextUtils.isEmpty(text)) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("第\\s*\\d{1,4}\\s*[集期话回]\\s*([上中下])").matcher(text);
+        if (m.find()) return m.group(1);
+        if (text.contains("上集") || text.contains("上期")) return "上";
+        if (text.contains("下集") || text.contains("下期")) return "下";
+        return "";
+    }
+
+    /** 日期键 yyyyMMdd：综艺集名常带日期，弹幕集名也常带，同日期是强信号 */
+    private static String dateKey(String text) {
+        if (TextUtils.isEmpty(text)) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("((?:19|20)\\d{2})[-/.年](\\d{1,2})[-/.月](\\d{1,2})").matcher(text);
+        if (m.find()) return m.group(1) + pad2(m.group(2)) + pad2(m.group(3));
+        m = java.util.regex.Pattern.compile("(?<!\\d)((?:19|20)\\d{6})(?!\\d)").matcher(text);
+        if (m.find()) return m.group(1);
+        return "";
+    }
+
+    private static String pad2(String value) {
+        return value.length() == 1 ? "0" + value : value;
+    }
+
+    private static String normalizeTitle(String text) {
+        if (TextUtils.isEmpty(text)) return "";
+        return text.replaceAll("[\\s·・:：\-—_《》【】\\[\\]()（）]", "").toLowerCase();
     }
 
     private static String commentJsonToXml(String body) throws Exception {
@@ -910,11 +1065,17 @@ public class DanmakuApi {
         final String id;
         final String title;
         final int number;
+        final String animeTitle;
 
         EpisodeMatch(String id, String title, int number) {
+            this(id, title, number, "");
+        }
+
+        EpisodeMatch(String id, String title, int number, String animeTitle) {
             this.id = id;
             this.title = title;
             this.number = number;
+            this.animeTitle = animeTitle;
         }
     }
 
