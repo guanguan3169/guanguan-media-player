@@ -46,8 +46,8 @@ internal object LogvarSources {
     }.toString()
 
     internal fun normalizeUrl(value: String): String? = runCatching {
-        // 与旧版 DanmakuApi 保持一致，兼容带历史 /87654321 后缀的链接。
-        val text = value.trim().trimEnd('/').removeSuffix("/87654321").trimEnd('/')
+        // /87654321 是 LogVar 的 token 路径段，必须保留，剥掉请求会被服务端拒。
+        val text = value.trim().trimEnd('/')
         val uri = URI(text)
         text.takeIf {
             uri.scheme?.lowercase() in listOf("http", "https") &&

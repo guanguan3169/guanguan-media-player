@@ -494,7 +494,6 @@ public class DanmakuApi {
     private static String normalizeBaseUrl(String apiUrl) {
         String url = apiUrl == null ? "" : apiUrl.trim();
         if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
-        if (url.endsWith("/87654321")) url = url.substring(0, url.length() - "/87654321".length());
         return url;
     }
 

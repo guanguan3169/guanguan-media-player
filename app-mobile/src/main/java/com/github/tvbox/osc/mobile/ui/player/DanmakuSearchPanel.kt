@@ -250,7 +250,7 @@ internal object DanmakuSearchApi {
         // 没配自定义接口时用内置弹幕接口兜底，手动搜索也能用
         return custom.ifEmpty {
             if (DanmakuApi.isBuiltinEnabled()) {
-                listOf(DanmakuApiSource("builtin", "内置弹幕", DanmakuApi.BUILTIN_API.removeSuffix("/87654321")))
+                listOf(DanmakuApiSource("builtin", "内置弹幕", DanmakuApi.BUILTIN_API))
             } else {
                 emptyList()
             }
@@ -554,17 +554,17 @@ internal fun DanmakuSearchSheet(
         episodes = null
         scope.launch {
             try {
-                val results = coroutineScope {
+                val outcomes = coroutineScope {
                     apis.map { api ->
-                        async {
-                            runCatching { DanmakuSearchApi.search(api, word) }.getOrDefault(emptyList())
-                        }
-                    }.awaitAll().flatten()
+                        async { runCatching { DanmakuSearchApi.search(api, word) } }
+                    }.awaitAll()
                 }
+                val results = outcomes.flatMap { it.getOrDefault(emptyList()) }
+                val firstError = outcomes.firstNotNullOfOrNull { it.exceptionOrNull()?.message }
                 allResults = results
                 availableSources = results.map { it.source }.distinct().sorted()
                 selectedSource = availableSources.firstOrNull().orEmpty()
-                if (results.isEmpty()) errorMessage = "未找到相关结果"
+                if (results.isEmpty()) errorMessage = firstError?.let { "弹幕搜索失败：$it" } ?: "未找到相关结果"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
