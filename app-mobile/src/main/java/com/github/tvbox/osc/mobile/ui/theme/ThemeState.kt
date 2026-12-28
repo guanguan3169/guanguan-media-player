@@ -130,6 +130,8 @@ object ThemeState {
     private const val LEGACY_DARK_KEY = "darkTheme"
     /** 默认强调色从琥珀换成钴蓝后的一次性迁移标记 */
     private const val ACCENT_MIGRATION_KEY = "themeAccentMigratedCobalt"
+    /** SYMPL 1.4 起导航默认底部居中；旧的自动适配/侧栏设置只迁移一次 */
+    private const val NAVIGATION_BOTTOM_CENTER_MIGRATION_KEY = "navigationBottomCenterMigrated"
     const val MAX_CUSTOM_COLORS = 8
 
     private val _config = MutableStateFlow(load())
@@ -215,19 +217,26 @@ object ThemeState {
     }
 
     private fun load(): ThemeConfig {
-        Hawk.get<String>(KEY, null)?.let { saved -> ThemeCodec.decode(saved)?.let { return migrateAccentOnce(it) } }
-        // 新装用户直接用新默认色，标记为已迁移，以后手动选琥珀不会被改掉
+        Hawk.get<String>(KEY, null)?.let { saved -> ThemeCodec.decode(saved)?.let { return migrateSavedOnce(it) } }
+        // 新装用户直接用新默认，标记为已迁移，以后手动改回旧选择不会被改掉
         Hawk.put(ACCENT_MIGRATION_KEY, true)
+        Hawk.put(NAVIGATION_BOTTOM_CENTER_MIGRATION_KEY, true)
         val legacyDark = Hawk.get<Boolean>(LEGACY_DARK_KEY, false) ?: false
         return ThemeConfig(mode = if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT)
     }
 
-    /** 老用户升级：旧默认琥珀只自动换成钴蓝一次，之后用户自己再选琥珀照常保留 */
-    private fun migrateAccentOnce(config: ThemeConfig): ThemeConfig {
-        if (Hawk.get<Boolean>(ACCENT_MIGRATION_KEY, false) == true) return config
-        val migrated = migrateLegacyDefaultAccent(config)
+    /** 老用户升级的一次性迁移：旧默认琥珀换钴蓝；导航改成始终底部、居中。 */
+    private fun migrateSavedOnce(config: ThemeConfig): ThemeConfig {
+        var migrated = config
+        if (Hawk.get<Boolean>(ACCENT_MIGRATION_KEY, false) != true) {
+            migrated = migrateLegacyDefaultAccent(migrated)
+        }
+        if (Hawk.get<Boolean>(NAVIGATION_BOTTOM_CENTER_MIGRATION_KEY, false) != true) {
+            migrated = migrateNavigationBottomCenter(migrated)
+        }
         if (migrated != config) Hawk.put(KEY, ThemeCodec.encode(migrated))
         Hawk.put(ACCENT_MIGRATION_KEY, true)
+        Hawk.put(NAVIGATION_BOTTOM_CENTER_MIGRATION_KEY, true)
         return migrated
     }
 }
@@ -237,6 +246,22 @@ internal val LEGACY_DEFAULT_ACCENTS = setOf(AccentPresets.Amber.argb, 0xFF4B4ACF
 
 internal fun migrateLegacyDefaultAccent(config: ThemeConfig): ThemeConfig =
     if (config.accent in LEGACY_DEFAULT_ACCENTS) config.copy(accent = AccentPresets.Default.argb) else config
+
+/**
+ * 平板竖屏宽度也达到宽屏阈值，旧默认「自动适配」会把导航放左侧。
+ * SYMPL 默认改为始终底部、居中；已保存的导航方案一并迁移，免得套用旧方案后又回侧栏。
+ */
+internal fun migrateNavigationBottomCenter(config: ThemeConfig): ThemeConfig {
+    fun NavigationConfig.bottomCenter() = copy(
+        position = NavPosition.BOTTOM,
+        alignment = NavAlignment.CENTER,
+    )
+    val migrated = config.copy(
+        navigation = config.navigation.bottomCenter(),
+        navigationPresets = config.navigationPresets.map { it.copy(config = it.config.bottomCenter()) },
+    )
+    return if (migrated == config) config else migrated
+}
 
 /** Existing presets win ID/name conflicts; incoming presets fill remaining slots in their saved order. */
 internal fun mergeImportedTheme(current: ThemeConfig, imported: ThemeConfig): ThemeConfig = imported.copy(

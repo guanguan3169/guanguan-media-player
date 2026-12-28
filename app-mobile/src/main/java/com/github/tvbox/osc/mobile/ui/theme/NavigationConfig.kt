@@ -49,7 +49,7 @@ data class NavigationConfig(
     val labels: NavLabels = NavLabels.ALWAYS,
     val iconStyle: NavIconStyle = NavIconStyle.ADAPTIVE,
     val indicator: NavIndicator = NavIndicator.LENS,
-    val position: NavPosition = NavPosition.AUTO,
+    val position: NavPosition = NavPosition.BOTTOM,
     val alignment: NavAlignment = NavAlignment.CENTER,
     val railOnRight: Boolean = false,
     val heightDp: Int = 60,

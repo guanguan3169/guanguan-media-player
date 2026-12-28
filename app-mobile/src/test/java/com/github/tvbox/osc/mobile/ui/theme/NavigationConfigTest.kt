@@ -8,6 +8,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationConfigTest {
+    @Test fun navigationDefaultsToBottomCenterAndOldSettingsMigrateOnce() {
+        assertEquals(NavPosition.BOTTOM, NavigationConfig().position)
+        assertEquals(NavAlignment.CENTER, NavigationConfig().alignment)
+
+        val oldNavigation = NavigationConfig(
+            enabled = true,
+            position = NavPosition.AUTO,
+            alignment = NavAlignment.START,
+            layout = NavLayout.DOCKED,
+        )
+        val old = ThemeConfig(
+            mode = ThemeMode.DARK,
+            navigation = oldNavigation,
+            navigationPresets = listOf(SavedNavigationPreset(
+                "old-side", "旧侧栏",
+                oldNavigation.copy(position = NavPosition.SIDE, alignment = NavAlignment.END),
+            )),
+        )
+        val migrated = migrateNavigationBottomCenter(old)
+        assertEquals(NavPosition.BOTTOM, migrated.navigation.position)
+        assertEquals(NavAlignment.CENTER, migrated.navigation.alignment)
+        assertEquals(NavLayout.DOCKED, migrated.navigation.layout)
+        assertEquals(ThemeMode.DARK, migrated.mode)
+        assertEquals(NavPosition.BOTTOM, migrated.navigationPresets.single().config.position)
+        assertEquals(NavAlignment.CENTER, migrated.navigationPresets.single().config.alignment)
+    }
+
     @Test fun oldThemesRetainTheirStyleAndHiddenLabelsWithoutEnablingCustomization() {
         for (style in UiStyle.entries) {
             val restored = requireNotNull(ThemeCodec.decode("""{"v":1,"accent":"#B9821A","uiStyle":"${style.name}","navLabels":false}"""))
