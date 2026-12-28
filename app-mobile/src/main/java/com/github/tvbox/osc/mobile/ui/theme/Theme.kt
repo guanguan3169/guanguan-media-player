@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -50,6 +51,20 @@ private val OledNeutrals = DarkNeutrals.copy(
     surfaceAlt = Color(0xFF17171C),
     line = Color(0xFF24242C),
 )
+
+private fun ThemePreset.neutrals(dark: Boolean): Neutrals {
+    val bg = Color(if (dark) darkBg else lightBg)
+    val surface = Color(if (dark) darkSurface else lightSurface)
+    val text = Color(if (dark) darkText else lightText)
+    val muted = Color(if (dark) darkMuted else lightMuted)
+    return Neutrals(
+        canvas = bg, surface = surface,
+        surfaceAlt = lerp(surface, bg, 0.5f),
+        line = lerp(surface, text, 0.12f),
+        text = text, textSub = muted,
+        textHint = lerp(muted, bg, 0.35f),
+    )
+}
 
 private fun Neutrals.tinted(toward: Color, amount: Float): Neutrals {
     if (amount <= 0f) return this
@@ -120,7 +135,7 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
     val context = LocalContext.current
     val dark = config.isDark()
     val dynamic = config.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val tones = remember(config.accent, dynamic, context) {
+    val tones = remember(config.accent, config.preset, dynamic, context) {
         if (dynamic) {
             val l = dynamicLightColorScheme(context)
             val d = dynamicDarkColorScheme(context)
@@ -131,15 +146,24 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
                 darkContainer = d.primaryContainer, onDarkContainer = d.onPrimaryContainer,
             )
         } else {
-            accentTones(config.accent)
+            val base = accentTones(config.accent)
+            val preset = ThemePresets.byId(config.preset)
+            if (preset == null) base else base.copy(
+                light = Color(preset.accentLight),
+                onLight = if (Color(preset.accentLight).luminance() > 0.5f) Color.Black else Color.White,
+                dark = Color(preset.accentDark),
+                onDark = if (Color(preset.accentDark).luminance() > 0.5f) Color.Black else Color.White,
+            )
         }
     }
-    val scheme = remember(tones, dark, config.darkStyle, config.tint) {
+    val scheme = remember(tones, dark, config.darkStyle, config.tint, config.preset) {
+        val preset = ThemePresets.byId(config.preset)
         if (dark) {
-            val base = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
+            val base = preset?.neutrals(true)
+                ?: if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
             darkScheme(tones, base.tinted(tones.darkContainer, config.tint))
         } else {
-            lightScheme(tones, LightNeutrals.tinted(tones.lightContainer, config.tint))
+            lightScheme(tones, (preset?.neutrals(false) ?: LightNeutrals).tinted(tones.lightContainer, config.tint))
         }
     }
 

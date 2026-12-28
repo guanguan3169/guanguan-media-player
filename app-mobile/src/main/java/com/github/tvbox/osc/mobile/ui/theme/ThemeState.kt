@@ -50,6 +50,44 @@ enum class UiStyle(val label: String) {
     MODERN("现代"),
 }
 
+
+/** 主题预设：整套配色（浅/深底色、卡片、文字、强调色）+ 圆角气质，点选直接配套使用 */
+data class ThemePreset(
+    val id: String,
+    val label: String,
+    val accentLight: Int,
+    val accentDark: Int,
+    val gradStart: Int,
+    val gradEnd: Int,
+    val lightBg: Int, val lightSurface: Int, val lightText: Int, val lightMuted: Int,
+    val darkBg: Int, val darkSurface: Int, val darkText: Int, val darkMuted: Int,
+    val corner: CornerStyle,
+)
+
+object ThemePresets {
+    val all = listOf(
+        ThemePreset("neon", "霓虹影院", 0xFFD81B74.toInt(), 0xFFFF4DA0.toInt(), 0xFFFF2E88.toInt(), 0xFF7B2FF7.toInt(),
+            0xFFF6F0FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF241036.toInt(), 0xFF8A7AA8.toInt(),
+            0xFF140826.toInt(), 0xFF241243.toInt(), 0xFFF6ECFF.toInt(), 0xFFA68FD0.toInt(), CornerStyle.ROUND),
+        ThemePreset("molten", "熔金剧场", 0xFFC81E2B.toInt(), 0xFFFFB13D.toInt(), 0xFFD7263D.toInt(), 0xFFF5A623.toInt(),
+            0xFFFFF7EC.toInt(), 0xFFFFFFFF.toInt(), 0xFF33190A.toInt(), 0xFFA07A5C.toInt(),
+            0xFF180B06.toInt(), 0xFF2C170C.toInt(), 0xFFFFEDD8.toInt(), 0xFFC09A76.toInt(), CornerStyle.SQUARE),
+        ThemePreset("lime", "青柠汽水", 0xFF16A34A.toInt(), 0xFF4ADE80.toInt(), 0xFF16A34A.toInt(), 0xFF84CC16.toInt(),
+            0xFFEFFDF2.toInt(), 0xFFFFFFFF.toInt(), 0xFF0C2E1A.toInt(), 0xFF6D9A7D.toInt(),
+            0xFF062015.toInt(), 0xFF0D3524.toInt(), 0xFFE4FFEE.toInt(), 0xFF7FC79B.toInt(), CornerStyle.ROUND),
+        ThemePreset("deepsea", "深海电光", 0xFFEA580C.toInt(), 0xFFFB923C.toInt(), 0xFF2563EB.toInt(), 0xFF0EA5E9.toInt(),
+            0xFFEDF6FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF0A2540.toInt(), 0xFF6D8AA8.toInt(),
+            0xFF04182E.toInt(), 0xFF0A2A4A.toInt(), 0xFFE3F2FF.toInt(), 0xFF7FA8CC.toInt(), CornerStyle.STANDARD),
+        ThemePreset("cherry", "樱桃可乐", 0xFFE11D48.toInt(), 0xFFFB7185.toInt(), 0xFFE11D48.toInt(), 0xFFFB7185.toInt(),
+            0xFFFFF1F2.toInt(), 0xFFFFFFFF.toInt(), 0xFF3D0A16.toInt(), 0xFFB07A88.toInt(),
+            0xFF1D050D.toInt(), 0xFF360A18.toInt(), 0xFFFFE4E9.toInt(), 0xFFC98A99.toInt(), CornerStyle.ROUND),
+        ThemePreset("sunset", "落日橙子", 0xFFEA580C.toInt(), 0xFFFBBF24.toInt(), 0xFFF97316.toInt(), 0xFFFACC15.toInt(),
+            0xFFFFF8E6.toInt(), 0xFFFFFFFF.toInt(), 0xFF3A2005.toInt(), 0xFFAB8A5E.toInt(),
+            0xFF1F1002.toInt(), 0xFF38200A.toInt(), 0xFFFFF1D6.toInt(), 0xFFCFA873.toInt(), CornerStyle.STANDARD),
+    )
+    fun byId(id: String?): ThemePreset? = all.firstOrNull { it.id == id }
+}
+
 /** 主题与外观的全部设置 */
 data class ThemeConfig(
     val uiStyle: UiStyle = UiStyle.CLASSIC,
@@ -76,6 +114,8 @@ data class ThemeConfig(
     val brandColors: Boolean = true,
     /** 最近用过的自定义颜色，新的在前 */
     val customColors: List<Int> = emptyList(),
+    /** 当前主题预设 id，手动改强调色/圆角后清空 */
+    val preset: String? = null,
 ) {
     companion object {
         val DETAIL_TITLE_SIZE_RANGE = 12..36
@@ -150,11 +190,17 @@ object ThemeState {
     fun setAccent(argb: Int, remember: Boolean = false) = update {
         it.copy(
             accent = argb,
+            preset = null,
             dynamicColor = false,
             customColors = if (remember) {
                 (listOf(argb) + it.customColors).distinct().take(MAX_CUSTOM_COLORS)
             } else it.customColors,
         )
+    }
+
+    /** 点选主题预设：整套配色与圆角一起配套生效 */
+    fun applyPreset(preset: ThemePreset) = update {
+        it.copy(preset = preset.id, accent = preset.accentLight, dynamicColor = false, corner = preset.corner)
     }
 
     fun reset() = update { ThemeConfig(customColors = it.customColors, navigationPresets = it.navigationPresets) }
@@ -199,10 +245,16 @@ internal fun mergeImportedTheme(current: ThemeConfig, imported: ThemeConfig): Th
 )
 
 internal fun normalizeTheme(config: ThemeConfig): ThemeConfig = config.copy(
-    tint = config.tint.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
-    detailTitleSizeSp = config.detailTitleSizeSp?.coerceIn(ThemeConfig.DETAIL_TITLE_SIZE_RANGE),
-    homeCategorySpacingDp = config.homeCategorySpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
-    filterItemSpacingDp = config.filterItemSpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+    // personal.51 起主题页删掉的 DIY 项一律回落默认，不留旧值生效
+    dynamicColor = false,
+    tint = 0f,
+    detailTitleSizeSp = null,
+    homeCategorySpacingDp = 8,
+    filterItemSpacingDp = 8,
+    motion = MotionSpeed.NORMAL,
+    haptics = true,
+    brandColors = true,
+    preset = ThemePresets.byId(config.preset)?.id,
     navigation = normalizeNavigation(config.navigation),
     navigationPresets = normalizeNavigationPresets(config.navigationPresets),
     customColors = config.customColors.distinct().take(ThemeState.MAX_CUSTOM_COLORS),
@@ -235,6 +287,7 @@ internal object ThemeCodec {
         add("navigationPresets", NavigationCodec.encodePresets(c.navigationPresets))
         addProperty("brandColors", c.brandColors)
         add("customColors", JsonArray().apply { c.customColors.forEach { add(it.toHexColor()) } })
+        c.preset?.let { addProperty("preset", it) }
     }.toString()
 
     /** 必须是带 accent 的 JSON 对象，否则视为无效（防止误粘贴任意文本） */
@@ -272,6 +325,7 @@ internal object ThemeCodec {
                 ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString?.let(::parseHexColor) }
                 ?.distinct()?.take(ThemeState.MAX_CUSTOM_COLORS)
                 .orEmpty(),
+            preset = o.string("preset"),
         ))
     }.getOrNull()
 
