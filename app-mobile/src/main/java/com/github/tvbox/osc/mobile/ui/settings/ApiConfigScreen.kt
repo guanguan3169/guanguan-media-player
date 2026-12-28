@@ -431,10 +431,10 @@ fun ApiConfigScreen(
                     pendingPickTab = null
                 },
                 containerColor = scheme.surface,
-                title = { Text("需要文件访问权限", color = scheme.onSurface) },
+                title = { Text("需要存储权限", color = scheme.onSurface) },
                 text = {
                     Text(
-                        "扫描文件夹和单文件导入要直接读取原文件，请在系统设置中给 SYMPL 开启所有文件访问权限，授权后会自动继续选取。",
+                        "直读原文件需要访问手机存储。源文件继续从原路径读取，请在系统设置中允许文件访问。授权后会自动继续选取。",
                         color = scheme.onSurfaceVariant,
                     )
                 },
