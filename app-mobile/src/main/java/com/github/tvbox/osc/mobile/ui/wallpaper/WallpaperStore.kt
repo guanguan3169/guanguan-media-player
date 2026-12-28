@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.wallpaper
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -9,7 +10,10 @@ import androidx.compose.ui.geometry.Size
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +22,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
 
 /** 壁纸类型：本地图片 / 网络图片 / 渐变色 */
 enum class WallpaperType(val value: Int, val label: String) {
@@ -70,7 +75,7 @@ data class WallpaperState(
     val opacity: Float = 1.0f,
     val blur: Float = 0.0f,
     val darkOverlay: Float = 0.0f,
-    /** 0=浅色文字(适合深色壁纸) 1=深色文字(适合浅色壁纸) */
+    /** 0=浅色文字(适合深色壁纸) 1=深色文字(适合浅色壁纸)，按壁纸亮度自动定 */
     val textMode: Int = 0,
     val history: List<WallpaperHistoryItem> = emptyList(),
     val isDownloading: Boolean = false,
@@ -103,6 +108,13 @@ object WallpaperStore {
 
     private val _state = MutableStateFlow(load())
     val state: StateFlow<WallpaperState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        // 启动时按当前壁纸亮度自动定文字深浅（覆盖旧手动值）
+        refreshAutoTextMode()
+    }
 
     private fun load(): WallpaperState {
         val colorsJson = Hawk.get<String>(KEY_GRADIENT_COLORS, "") ?: ""
@@ -158,6 +170,7 @@ object WallpaperStore {
     fun setType(value: WallpaperType) {
         update { it.copy(type = value) }
         Hawk.put(KEY_TYPE, value.value)
+        refreshAutoTextMode()
     }
 
     fun setTextMode(value: Int) {
@@ -183,6 +196,7 @@ object WallpaperStore {
     fun setGradientColors(colors: List<Color>) {
         update { it.copy(gradientColors = colors) }
         Hawk.put(KEY_GRADIENT_COLORS, gson.toJson(colors.map { it.toArgbLong() }))
+        refreshAutoTextMode()
     }
 
     fun setGradientDirection(direction: GradientDirection) {
@@ -212,6 +226,7 @@ object WallpaperStore {
     private fun applyLocalPath(path: String) {
         update { it.copy(localPath = path) }
         Hawk.put(KEY_LOCAL_PATH, path)
+        refreshAutoTextMode()
         addToHistory(
             WallpaperHistoryItem(
                 id = md5(path),
@@ -252,6 +267,7 @@ object WallpaperStore {
             if (existing != null && File(existing.path).exists()) {
                 update { it.copy(cachedNetworkPath = existing.path) }
                 Hawk.put(KEY_CACHED_PATH, existing.path)
+                refreshAutoTextMode()
                 return@withContext
             }
             downloadAndCache(context, url, name)
@@ -282,6 +298,7 @@ object WallpaperStore {
                         file.writeBytes(body)
                         update { it.copy(cachedNetworkPath = file.absolutePath) }
                         Hawk.put(KEY_CACHED_PATH, file.absolutePath)
+                        refreshAutoTextMode()
                         addToHistory(
                             WallpaperHistoryItem(
                                 id = id,
@@ -303,6 +320,74 @@ object WallpaperStore {
     private fun extractNameFromUrl(url: String): String =
         url.substringBefore('?').substringAfterLast('/').substringBefore('.')
             .ifEmpty { "网络壁纸" }
+
+    // ──────── 文字颜色自适应 ────────
+
+    /**
+     * 按壁纸平均亮度自动定文字深浅：亮壁纸深色字、暗壁纸浅色字。
+     * 本地/网络图采样缩略图平均亮度，渐变取颜色平均；采样失败保持现状。
+     * 结果写回 textMode 持久化，下次启动先用旧值再异步刷新。
+     */
+    fun refreshAutoTextMode() {
+        val snapshot = _state.value
+        scope.launch {
+            val luminance = when (snapshot.type) {
+                WallpaperType.GRADIENT -> snapshot.gradientColors
+                    .takeIf { it.isNotEmpty() }
+                    ?.map { perceivedLuminance(it.red, it.green, it.blue) }
+                    ?.average()
+                WallpaperType.LOCAL -> sampleImageLuminance(snapshot.localPath)
+                WallpaperType.NETWORK -> sampleImageLuminance(snapshot.cachedNetworkPath)
+            } ?: return@launch
+            // 深色遮罩会把壁纸压暗，等效亮度同步下调
+            val effective = luminance * (1.0 - snapshot.darkOverlay)
+            val mode = if (effective > 0.6) 1 else 0
+            if (_state.value.textMode != mode) {
+                update { it.copy(textMode = mode) }
+                Hawk.put(KEY_TEXT_MODE, mode)
+            }
+        }
+    }
+
+    private fun perceivedLuminance(r: Float, g: Float, b: Float): Double =
+        sqrt(0.299 * r * r + 0.587 * g * g + 0.114 * b * b)
+
+    /** 解码缩略图采样平均亮度（0~1），文件缺失/解码失败返回 null */
+    private fun sampleImageLuminance(path: String): Double? {
+        if (path.isEmpty() || !File(path).exists()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > 64 || bounds.outHeight / sample > 64) sample *= 2
+            val bitmap = BitmapFactory.decodeFile(
+                path,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: return null
+            var sum = 0.0
+            var count = 0
+            val stepX = maxOf(1, bitmap.width / 32)
+            val stepY = maxOf(1, bitmap.height / 32)
+            var y = 0
+            while (y < bitmap.height) {
+                var x = 0
+                while (x < bitmap.width) {
+                    val pixel = bitmap.getPixel(x, y)
+                    sum += perceivedLuminance(
+                        android.graphics.Color.red(pixel) / 255f,
+                        android.graphics.Color.green(pixel) / 255f,
+                        android.graphics.Color.blue(pixel) / 255f,
+                    )
+                    count++
+                    x += stepX
+                }
+                y += stepY
+            }
+            bitmap.recycle()
+            if (count == 0) null else sum / count
+        }.getOrNull()
+    }
 
     // ──────── 历史 ────────
 
@@ -345,6 +430,7 @@ object WallpaperStore {
         current.add(0, item)
         update { it.copy(history = current) }
         saveHistory(current)
+        refreshAutoTextMode()
         if (!_state.value.enabled) setEnabled(true)
     }
 
