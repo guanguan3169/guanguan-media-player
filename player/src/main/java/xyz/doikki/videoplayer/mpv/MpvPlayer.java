@@ -52,6 +52,8 @@ public class MpvPlayer extends AbstractPlayer {
     private boolean surfaceAttached;
     private Surface attachedSurface;
     private Surface pendingSurface;
+    private int lastSurfaceWidth;
+    private int lastSurfaceHeight;
     private int renderMode;
     private long voMissingSince;
     private volatile boolean everPlayed;
@@ -244,6 +246,12 @@ public class MpvPlayer extends AbstractPlayer {
         MPVLib.attachSurface(surface);
         attachedSurface = surface;
         surfaceAttached = true;
+        // Marco 同款：attach 后、切 vo 前告知 surface 尺寸；不给的话 MPV 按
+        // attach 时的旧尺寸（竖屏小窗）渲染，全屏后画面很小居中。
+        if (lastSurfaceWidth > 0 && lastSurfaceHeight > 0) {
+            MPVLib.setPropertyString("android-surface-size",
+                    lastSurfaceWidth + "x" + lastSurfaceHeight);
+        }
         MPVLib.setPropertyString("vo", configuredVo());
     }
 
@@ -503,6 +511,20 @@ public class MpvPlayer extends AbstractPlayer {
     @Override
     public void setDisplay(SurfaceHolder holder) {
         setSurface(holder != null ? holder.getSurface() : null);
+    }
+
+    @Override
+    public void setSurfaceSize(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        onMain(() -> {
+            if (lastSurfaceWidth == width && lastSurfaceHeight == height) return null;
+            lastSurfaceWidth = width;
+            lastSurfaceHeight = height;
+            if (!released && initialized) {
+                MPVLib.setPropertyString("android-surface-size", width + "x" + height);
+            }
+            return null;
+        });
     }
 
     @Override

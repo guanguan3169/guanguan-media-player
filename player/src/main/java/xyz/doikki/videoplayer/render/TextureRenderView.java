@@ -36,6 +36,7 @@ public class TextureRenderView extends TextureView implements IRenderView, Textu
         this.mMediaPlayer = player;
         if (mSurface != null) {
             player.setSurface(mSurface);
+            player.setSurfaceSize(getWidth(), getHeight());
         }
     }
 
@@ -93,13 +94,16 @@ public class TextureRenderView extends TextureView implements IRenderView, Textu
             mSurface = new Surface(surfaceTexture);
             if (mMediaPlayer != null) {
                 mMediaPlayer.setSurface(mSurface);
+                mMediaPlayer.setSurfaceSize(width, height);
             }
         }
     }
 
     @Override
     public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
-
+        if (mMediaPlayer != null) {
+            mMediaPlayer.setSurfaceSize(width, height);
+        }
     }
 
     @Override

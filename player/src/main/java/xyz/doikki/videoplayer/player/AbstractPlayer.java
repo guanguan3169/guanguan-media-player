@@ -170,6 +170,13 @@ public abstract class AbstractPlayer {
     public abstract void setDisplay(SurfaceHolder holder);
 
     /**
+     * 渲染 Surface 尺寸变化（竖屏小窗 ↔ 全屏等）。默认忽略；
+     * MPV 需要靠它更新 android-surface-size，否则全屏仍按旧尺寸渲染、画面很小。
+     */
+    public void setSurfaceSize(int width, int height) {
+    }
+
+    /**
      * 设置音量
      */
     public abstract void setVolume(float v1, float v2);

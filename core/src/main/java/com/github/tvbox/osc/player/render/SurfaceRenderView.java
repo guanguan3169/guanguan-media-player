@@ -44,6 +44,8 @@ public class SurfaceRenderView extends SurfaceView implements IRenderView, Surfa
         SurfaceHolder holder = getHolder();
         if (holder.getSurface() != null && holder.getSurface().isValid()) {
             player.setDisplay(holder);
+            android.graphics.Rect frame = holder.getSurfaceFrame();
+            if (frame != null) player.setSurfaceSize(frame.width(), frame.height());
         }
     }
 
@@ -99,6 +101,8 @@ public class SurfaceRenderView extends SurfaceView implements IRenderView, Surfa
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (mMediaPlayer != null) {
             mMediaPlayer.setDisplay(holder);
+            // 全屏/退出全屏时 surface 尺寸变了，必须通知内核（MPV 靠它铺满）
+            mMediaPlayer.setSurfaceSize(width, height);
         }
     }
 
