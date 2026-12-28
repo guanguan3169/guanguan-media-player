@@ -961,13 +961,16 @@ fun MobileRoot() {
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
             ) {
-                // 横屏：底栏换成左侧竖向导航，Tab 页内容整体右移让出导航栏（背景仍铺满）
+                // 横屏（含平板横屏）：导航栏放底部中间悬浮，不再左侧竖排；
+                // 竖屏不变（宽屏竖放仍按原位置设置走侧栏）。shellLandscape 表示「用侧栏」
                 val shellWindow = windowLayout()
                 val customNav = navigationConfig.enabled
-                val shellLandscape = if (!customNav) shellWindow.landscape else when (navigationConfig.position) {
-                    NavPosition.AUTO -> shellWindow.landscape || shellWindow.wide
+                val shellLandscape = if (shellWindow.landscape) false
+                else if (!customNav) false
+                else when (navigationConfig.position) {
+                    NavPosition.AUTO -> shellWindow.wide
                     NavPosition.BOTTOM -> false
-                    NavPosition.SIDE -> shellWindow.wide || shellWindow.landscape
+                    NavPosition.SIDE -> shellWindow.wide
                 }
                 var hideAppNavigation by remember(tab.key) { mutableStateOf(false) }
                 val setAppNavigationHidden: (Boolean) -> Unit = remember(tab.key) {
@@ -1240,7 +1243,9 @@ fun MobileRoot() {
                         visible = !navScrolledAway,
                         modifier = Modifier.align(if (shellLandscape) {
                             if (endRail) Alignment.CenterEnd else Alignment.CenterStart
-                        } else Alignment.BottomCenter),
+                        } else Alignment.BottomCenter)
+                            // 横屏底部居中悬浮：限宽，不拉满整屏
+                            .then(if (shellWindow.landscape) Modifier.widthIn(max = 640.dp) else Modifier),
                         enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(visibilityDuration)) { it } +
                             androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(visibilityDuration)),
                         exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(visibilityDuration)) { it } +
@@ -1249,7 +1254,10 @@ fun MobileRoot() {
                     SharedNavigationBar(
                         items = navigationItems,
                         selectedKey = tab.key,
-                        config = navigationConfig,
+                        // 横屏强制居中（竖屏按用户对齐设置）
+                        config = if (shellWindow.landscape) navigationConfig.copy(
+                            alignment = com.github.tvbox.osc.mobile.ui.theme.NavAlignment.CENTER,
+                        ) else navigationConfig,
                         hazeState = hazeState,
                         onSelect = selectNavigation,
                         vertical = shellLandscape,
@@ -1292,7 +1300,9 @@ fun MobileRoot() {
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
                     onSelect = { startupNavigationResolved = true; tab = it },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    // 横屏底部居中悬浮：限宽，不拉满整屏；竖屏不变
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .then(if (shellWindow.landscape) Modifier.widthIn(max = 640.dp) else Modifier),
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
