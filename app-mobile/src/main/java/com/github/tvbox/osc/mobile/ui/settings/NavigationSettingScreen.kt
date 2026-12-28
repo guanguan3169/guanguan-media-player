@@ -267,7 +267,7 @@ private fun NavigationRoot(
 
     HomePushSettings()
 
-    SettingsGroup {
+    SettingsGroup("外观") {
         SettingsRow(
             title = "导航项目",
             subtitle = "添加历史、收藏，排序与隐藏",
