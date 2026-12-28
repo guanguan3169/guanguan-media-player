@@ -110,6 +110,7 @@ import com.github.tvbox.osc.mobile.ui.navigation.isVisibleIn
 import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
 import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.NavLabels
 import com.github.tvbox.osc.mobile.ui.theme.NavLayout
 import com.github.tvbox.osc.mobile.ui.theme.NavigationConfig
 import com.github.tvbox.osc.mobile.ui.theme.NavigationCodec
@@ -133,25 +134,11 @@ private enum class NavSection(
     val preview: Boolean,
 ) {
     ITEMS("导航项目", "添加历史、收藏，排序与隐藏", Icons.Rounded.SwapVert, SettingsTint.Blue, true),
-    LAYOUT("外形与尺寸", "外形、栏高与留白", Icons.Rounded.CropFree, SettingsTint.Teal, true),
-    ICONS("图标与选中", "文字、图标与选中标识", Icons.Rounded.TextFields, SettingsTint.Orange, true),
-    GLASS("材质与玻璃", "磨砂、折射与光影", Icons.Rounded.BlurOn, SettingsTint.Indigo, true),
-    COLORS("配色", "浅色与深色分别调整", Icons.Rounded.Palette, SettingsTint.Pink, true),
-    ACTIONS("动效与操作", "动画、触感与滑动手势", Icons.Rounded.Gesture, SettingsTint.Green, false),
-    SAVED("我的方案", "保存、分享与恢复", Icons.Rounded.Bookmark, SettingsTint.Amber, false),
 }
 
 /** 分区入口右侧的当前状态，跟着配置实时变 */
 private fun navSectionValue(section: NavSection, c: NavigationConfig, items: List<NavigationItem>, presetCount: Int): String =
-    when (section) {
-        NavSection.ITEMS -> "${items.count { it.available && it.isVisibleIn(c) }} 项"
-        NavSection.LAYOUT -> c.layout.label
-        NavSection.ICONS -> c.labels.label
-        NavSection.GLASS -> c.material.label
-        NavSection.COLORS -> c.colorMode.label
-        NavSection.ACTIONS -> c.motion.label
-        NavSection.SAVED -> "$presetCount 套"
-    }
+    "${items.count { it.available && it.isVisibleIn(c) }} 项"
 
 /**
  * 设置 → 底部导航栏：顶栏下面是常驻的实时预览，主页面放开关、预设和分区入口，
@@ -166,11 +153,6 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val scheme = MaterialTheme.colorScheme
     var section by rememberSaveable { mutableStateOf<NavSection?>(null) }
-    var showMenu by remember { mutableStateOf(false) }
-    var saveDialog by remember { mutableStateOf(false) }
-    var importDialog by remember { mutableStateOf(false) }
-    var resetDialog by remember { mutableStateOf(false) }
-    var undoDialog by remember { mutableStateOf(false) }
     var previewExpanded by rememberSaveable { mutableStateOf(false) }
     var previewDark by rememberSaveable { mutableStateOf(scheme.background.luminance() < .5f) }
     val sectionStates = rememberSaveableStateHolder()
@@ -194,40 +176,11 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
                     section = null
                 }
             },
-        ) {
-            if (current == null) {
-                IconButton(onClick = { undoDialog = true }, modifier = Modifier.testTag("navUndo")) {
-                    Icon(Icons.Rounded.Undo, "撤销本次导航修改")
-                }
-                Box {
-                    SettingsTopIcon(Icons.Rounded.MoreVert, "更多导航操作", { showMenu = true })
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        DropdownMenuItem(text = { Text("保存为我的预设") }, onClick = { showMenu = false; saveDialog = true })
-                        DropdownMenuItem(text = { Text("复制导航方案") }, onClick = { showMenu = false; export() })
-                        DropdownMenuItem(text = { Text("导入导航方案") }, onClick = { showMenu = false; importDialog = true })
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("仅恢复导航默认值") }, onClick = { showMenu = false; resetDialog = true })
-                    }
-                }
-            }
-        }
+        ) {}
         val panel: @Composable () -> Unit = {
             when (current) {
                 null -> NavigationRoot(c, theme, items, onOpen = { section = it })
                 NavSection.ITEMS -> NavigationItemsPanel(c, items)
-                NavSection.LAYOUT -> NavigationLayoutPanel(c)
-                NavSection.ICONS -> NavigationIconsPanel(c)
-                NavSection.GLASS -> NavigationGlassPanel(c, previewDark, theme.isDark()) { previewDark = it }
-                NavSection.COLORS -> NavigationColorsPanel(c, previewDark, theme.isDark()) { previewDark = it }
-                NavSection.ACTIONS -> NavigationInteractionPanel(c)
-                NavSection.SAVED -> NavigationSavedPanel(
-                    theme = theme,
-                    onSave = { saveDialog = true },
-                    onExport = { export() },
-                    onImport = { importDialog = true },
-                    onUndo = { undoDialog = true },
-                    onReset = { resetDialog = true },
-                )
             }
         }
         if (settingsWide()) {
@@ -301,29 +254,6 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
         }
     }
 
-    if (saveDialog) NavigationSaveDialog(onDismiss = { saveDialog = false }, onSave = { name ->
-        if (ThemeState.saveNavigationPreset(name)) {
-            saveDialog = false
-            Toast.makeText(context, "导航预设已保存", Toast.LENGTH_SHORT).show()
-            true
-        } else false
-    })
-    if (importDialog) NavigationImportDialog(
-        initial = clipboard.getText()?.text.orEmpty(),
-        items = items, theme = theme,
-        onDismiss = { importDialog = false },
-        onImport = { code ->
-            if (ThemeState.importNavigationCode(context, code)) {
-                importDialog = false
-                Toast.makeText(context, "导航方案已应用", Toast.LENGTH_SHORT).show()
-                true
-            } else false
-        },
-    )
-    if (resetDialog) NavigationConfirmDialog("恢复导航默认值", "导航栏将重新跟随整体界面。其他主题设置和我的预设会保留。",
-        confirm = "恢复", onDismiss = { resetDialog = false }, onConfirm = { ThemeState.resetNavigation(); resetDialog = false })
-    if (undoDialog) NavigationConfirmDialog("撤销本次导航修改", "恢复进入本页时的导航配置。已保存的个人预设不受影响。",
-        confirm = "撤销", onDismiss = { undoDialog = false }, onConfirm = { ThemeState.updateNavigation { initial }; undoDialog = false })
 }
 
 @Composable
@@ -333,58 +263,30 @@ private fun NavigationRoot(
     items: List<NavigationItem>,
     onOpen: (NavSection) -> Unit,
 ) {
-    SettingsGroup(
-        footer = if (c.enabled) {
-            "改动即时生效并自动保存；切换经典或现代界面都不会覆盖这里的设置。"
-        } else {
-            "关闭后跟随经典或现代界面，下面调过的参数会保留。"
-        },
-    ) {
-        SettingsSwitchRow(
-            title = "独立自定义导航",
-            subtitle = if (c.enabled) "底部导航栏使用这里的设置" else "当前跟随整体界面",
-            checked = c.enabled,
-            icon = Icons.Rounded.ViewWeek,
-            iconColor = SettingsTint.Teal,
-            onCheckedChange = { on -> ThemeState.updateNavigation { it.copy(enabled = on) } },
-            divider = false,
-            modifier = Modifier.testTag("navEnable"),
-        )
-    }
-
     NavigationPresetSection(c)
 
     HomePushSettings()
 
-    SettingsGroup("外观") {
-        val sections = listOf(NavSection.ITEMS, NavSection.LAYOUT, NavSection.ICONS, NavSection.GLASS, NavSection.COLORS)
-        sections.forEachIndexed { index, entry ->
-            SettingsRow(
-                title = entry.label,
-                subtitle = entry.desc,
-                value = navSectionValue(entry, c, items, theme.navigationPresets.size),
-                icon = entry.icon,
-                iconColor = entry.tint,
-                onClick = { onOpen(entry) },
-                divider = index < sections.lastIndex,
-                modifier = Modifier.testTag("navSettingsSection-" + entry.name),
-            )
-        }
-    }
-
-    SettingsGroup("更多", footer = "主导航只出现在主页面。全屏播放、短剧播放和二级页面继续使用各自的导航方式。") {
-        val sections = listOf(NavSection.ACTIONS, NavSection.SAVED)
-        sections.forEachIndexed { index, entry ->
-            SettingsRow(
-                title = entry.label,
-                subtitle = entry.desc,
-                value = navSectionValue(entry, c, items, theme.navigationPresets.size),
-                icon = entry.icon,
-                iconColor = entry.tint,
-                onClick = { onOpen(entry) },
-                divider = index < sections.lastIndex,
-                modifier = Modifier.testTag("navSettingsSection-" + entry.name),
-            )
+    SettingsGroup {
+        SettingsRow(
+            title = "导航项目",
+            subtitle = "添加历史、收藏，排序与隐藏",
+            value = "${items.count { it.available && it.isVisibleIn(c) }} 项",
+            icon = Icons.Rounded.SwapVert,
+            iconColor = SettingsTint.Blue,
+            onClick = { onOpen(NavSection.ITEMS) },
+            modifier = Modifier.testTag("navSettingsSection-ITEMS"),
+        )
+        SettingsSwitchRow(
+            title = "显示文字",
+            subtitle = "关闭后只显示图标",
+            checked = c.labels != NavLabels.NEVER,
+            icon = Icons.Rounded.TextFields,
+            iconColor = SettingsTint.Orange,
+            onCheckedChange = { on -> changeNav { it.copy(labels = if (on) NavLabels.ALWAYS else NavLabels.NEVER) } },
+        )
+        NavIntRange("图标大小", c.iconSizeDp, NavigationConfig().iconSizeDp, 16..36, divider = false) { v ->
+            previewNav { it.copy(iconSizeDp = v) }
         }
     }
 }
@@ -637,7 +539,7 @@ private fun PreviewBackdrop(dark: Boolean) {
 @Composable
 private fun NavigationPresetSection(c: NavigationConfig) {
     SettingsGroupTitle("快速套用")
-    NavigationPreset.entries.chunked(2).forEach { row ->
+    listOf(NavigationPreset.CLASSIC, NavigationPreset.LIQUID, NavigationPreset.FLAT, NavigationPreset.COMPACT).chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { preset ->
                 val selected = c.enabled && c == c.withPreset(preset)
@@ -679,7 +581,7 @@ private fun NavigationPresetSection(c: NavigationConfig) {
             if (row.size == 1) Spacer(Modifier.weight(1f))
         }
     }
-    SettingsFootnote("整套外观一步切换；导航项目、配色和我的预设不受影响。")
+    
 }
 
 @Composable
