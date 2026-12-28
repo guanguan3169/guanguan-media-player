@@ -192,7 +192,7 @@ class LocalConfigImporter(
      */
     suspend fun importScriptTree(uri: Uri): ScriptImport = importIo {
         if (!LocalConfig.hasStoragePermission(context)) {
-            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给羊壳开启后重试")
+            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给 SYMPL 开启后重试")
         }
         val directory = LocalConfig.fromTreeUri(context, uri)
             ?: throw IOException("读不到这个文件夹的真实路径，请从手机存储里选择文件夹")
@@ -218,10 +218,10 @@ class LocalConfigImporter(
         val name = displayName(uri)
         requireName(name)
         val ext = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-        if (ext == "php") throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了，请选 py/js 文件")
+        if (ext == "php") throw IOException("SYMPL 没有 PHP 运行时，php 文件源暂时用不了，请选 py/js 文件")
         if (ext !in setOf("py", "js")) throw IOException("请选择单个 .py 或 .js 文件源")
         if (!LocalConfig.hasStoragePermission(context)) {
-            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给羊壳开启后重试")
+            throw IOException("直读原文件需要所有文件访问权限，请在系统设置里给 SYMPL 开启后重试")
         }
         val path = LocalConfig.fromContentUri(context, uri)
             ?: throw IOException("读不到这个文件的真实路径，请从手机存储里选择文件")
@@ -271,7 +271,7 @@ class LocalConfigImporter(
                 )
                 ExternalImport(result.config, "已单文件导入「${target.nameWithoutExtension}」并切换")
             }
-            "php" -> throw IOException("羊壳没有 PHP 运行时，php 文件源暂时用不了")
+            "php" -> throw IOException("SYMPL 没有 PHP 运行时，php 文件源暂时用不了")
             "json", "txt" -> ExternalImport(importFile(uri, Mode.COPY), "配置接口已导入并切换")
             "zip" -> {
                 val pkg = importZip(uri)

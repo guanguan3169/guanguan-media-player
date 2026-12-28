@@ -426,7 +426,19 @@ fun ApiConfigScreen(
                 title = { Text("导入失败", color = scheme.onSurface) },
                 text = { Text(message, color = scheme.onSurfaceVariant) },
                 confirmButton = {
-                    TextButton(onClick = { importError = null }) { Text("知道了") }
+                    Row {
+                        if (message.contains("所有文件访问权限") || message.contains("存储权限")) {
+                            TextButton(onClick = {
+                                importError = null
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
+                                }.recoverCatching {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                }
+                            }) { Text("去授权") }
+                        }
+                        TextButton(onClick = { importError = null }) { Text("知道了") }
+                    }
                 },
             )
         }
