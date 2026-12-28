@@ -143,6 +143,8 @@ fun ApiConfigScreen(
     var importBusy by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var pendingZip by remember { mutableStateOf<LocalConfigImporter.ImportedPackage?>(null) }
+    var pendingPickTab by remember { mutableStateOf<Int?>(null) }
+    var showStoragePermission by remember { mutableStateOf(false) }
     val importScope = rememberCoroutineScope()
     val localImporter = remember(context) { LocalConfigImporter(context) }
 
@@ -195,6 +197,47 @@ fun ApiConfigScreen(
         }
     }
 
+    // 原版授权跳转（personal.29 删自定义合集时连带丢失，SYMPL 1.2 恢复）：
+    // 选取本地文件前未授权先弹说明，点去授权跳系统页，授权回来继续选取。
+    fun launchPick(tab: Int) {
+        if (importBusy) return
+        when (tab) {
+            1 -> scanLauncher.launch(null)
+            2 -> singleLauncher.launch(arrayOf("*/*"))
+        }
+    }
+    fun requestPick(tab: Int) {
+        if (importBusy) return
+        if (LocalConfig.hasStoragePermission(context)) {
+            launchPick(tab)
+        } else {
+            pendingPickTab = tab
+            showStoragePermission = true
+        }
+    }
+    val storageSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        showStoragePermission = false
+        val tab = pendingPickTab.also { pendingPickTab = null }
+        if (tab != null && LocalConfig.hasStoragePermission(context)) {
+            launchPick(tab)
+        } else if (tab != null) {
+            Toast.makeText(context, "未开启文件访问权限，无法读取本地文件", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val storagePermissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        showStoragePermission = false
+        val tab = pendingPickTab.also { pendingPickTab = null }
+        if (tab != null && LocalConfig.hasStoragePermission(context)) {
+            launchPick(tab)
+        } else if (tab != null) {
+            Toast.makeText(context, "未开启存储权限，无法读取本地文件", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(Unit) {
         vm.refresh()
     }
@@ -216,8 +259,8 @@ fun ApiConfigScreen(
             // 加号统一入口：常规弹添加框，扫描/单文件直接去设备目录选，不弹窗
             SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
                 when (configTab) {
-                    1 -> if (!importBusy) scanLauncher.launch(null)
-                    2 -> if (!importBusy) singleLauncher.launch(arrayOf("*/*"))
+                    1 -> requestPick(1)
+                    2 -> requestPick(2)
                     else -> {
                         editing = null
                         showEdit = true
@@ -378,6 +421,55 @@ fun ApiConfigScreen(
                 }
             },
         )
+    }
+
+    if (showStoragePermission) {
+        BaseThemeOverlay {
+            AlertDialog(
+                onDismissRequest = {
+                    showStoragePermission = false
+                    pendingPickTab = null
+                },
+                containerColor = scheme.surface,
+                title = { Text("需要文件访问权限", color = scheme.onSurface) },
+                text = {
+                    Text(
+                        "扫描文件夹和单文件导入要直接读取原文件，请在系统设置中给 SYMPL 开启所有文件访问权限，授权后会自动继续选取。",
+                        color = scheme.onSurfaceVariant,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            runCatching {
+                                storageSettingsLauncher.launch(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ),
+                                )
+                            }.recoverCatching {
+                                storageSettingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }.onFailure {
+                                showStoragePermission = false
+                                pendingPickTab = null
+                                Toast.makeText(context, "无法打开权限设置页，请在系统设置中开启文件访问权限", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            storagePermissionsLauncher.launch(
+                                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                            )
+                        }
+                    }) { Text("去授权") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showStoragePermission = false
+                        pendingPickTab = null
+                    }) { Text("取消") }
+                },
+            )
+        }
     }
 
     pendingZip?.let { imported ->
