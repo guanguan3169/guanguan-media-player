@@ -1,9 +1,15 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.StarHalf
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,8 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -121,19 +127,32 @@ return rating
 @Composable
 internal fun DoubanRatingBadge(name: String, year: Int, modifier: Modifier = Modifier) {
 val rating = rememberDoubanRating(name, year)?: return
-Row(
-modifier
-.clip(RoundedCornerShape(6.dp))
-.background(Color(0xFF00B51D).copy(alpha = 0.14f))
-.padding(horizontal = 7.dp, vertical = 3.dp),
-) {
+// newbox 形态：大数字评分 + 下方小星级，不写来源名。
+Column(modifier, horizontalAlignment = Alignment.End) {
 Text(
-text = "豆瓣 %.1f".format(Locale.US, rating),
-color = Color(0xFF078A18),
-fontSize = 12.sp,
+text = "%.1f".format(Locale.US, rating),
+color = MaterialTheme.colorScheme.onSurface,
+fontSize = 28.sp,
+lineHeight = 30.sp,
 fontWeight = FontWeight.Bold,
 maxLines = 1,
 )
+Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+for (index in 0 until 5) {
+val filled = rating / 2.0
+Icon(
+imageVector = when {
+filled >= index + 1 -> Icons.Rounded.Star
+filled > index + 0.25 -> Icons.Rounded.StarHalf
+else -> Icons.Rounded.StarBorder
+},
+contentDescription = null,
+tint = if (filled > index + 0.25) Color(0xFFFFA000)
+else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+modifier = Modifier.size(13.dp),
+)
+}
+}
 }
 }
 
