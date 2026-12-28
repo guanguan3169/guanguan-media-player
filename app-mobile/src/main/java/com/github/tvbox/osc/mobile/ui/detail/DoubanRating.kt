@@ -128,7 +128,8 @@ return rating
 internal fun DoubanRatingBadge(name: String, year: Int, modifier: Modifier = Modifier) {
 val rating = rememberDoubanRating(name, year)?: return
 // newbox 形态：大数字评分 + 下方小星级，不写来源名。
-Column(modifier, horizontalAlignment = Alignment.End) {
+// 数字与星级同宽居中：星行居中于评分数下方
+Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
 Text(
 text = "%.1f".format(Locale.US, rating),
 color = MaterialTheme.colorScheme.onSurface,

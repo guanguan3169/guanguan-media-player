@@ -1743,16 +1743,17 @@ private fun IntroCard(
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // 评分固定靠右，剧名占剩余空位自动换行
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     Text(
                         text = info.name,
                         fontSize = detailTitleFontSize(16),
                         lineHeight = detailTitleLineHeight(),
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                     DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
                 }
@@ -1881,7 +1882,7 @@ private fun IntroCard(
                 // 有 TMDB logo 时标题行换成 logo 图（h38 + 投影）
                 val logoUrl = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }
                     ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "original") }.orEmpty()
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 if (logoUrl.isNotEmpty()) {
                     Box(Modifier.weight(1f).height(38.dp)) {
                         AsyncImage(
@@ -1916,9 +1917,9 @@ private fun IntroCard(
                         lineHeight = detailTitleLineHeight(),
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
@@ -2093,13 +2094,15 @@ private fun ColumnScope.IntroDetailSheetContent(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
                     .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 100.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     Text(
                         info.name,
                         fontSize = detailTitleFontSize(16),
                         lineHeight = detailTitleLineHeight(),
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
                 }

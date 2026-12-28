@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.DetailInfo
@@ -155,14 +156,16 @@ internal fun ColumnScope.ModernIntroSheetContent(
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Text(
                 info.name,
                 color = palette.label,
                 fontSize = detailTitleFontSize(18),
                 lineHeight = detailTitleLineHeight(),
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp).weight(1f),
             )
             DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
         }

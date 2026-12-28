@@ -94,7 +94,7 @@ internal fun ModernIntroCard(
                 .testTag("detailIntroInfo")
                 .modernClick(pressed = 0.985f, onClick = onToggle),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 if (logo.isNotEmpty()) {
                     AsyncImage(
                         model = rememberPicModel(logo),
@@ -113,7 +113,7 @@ internal fun ModernIntroCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         style = shade,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
