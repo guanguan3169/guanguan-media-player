@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -29,14 +30,36 @@ internal data class AppRelease(
  * 内置在线更新：只认本仓库 sympl-x.y 的 Release 与 SYMPL-x.y.apk 资产，
  * 旧 personal-* 版本不会被误判成新版。
  */
+internal enum class UpdateRoute(val label: String) { MIRROR("镜像"), DIRECT("直连") }
+
 internal object AppUpdate {
     private const val RELEASES_URL =
         "https://api.github.com/repos/guanguan3169/guanguan-media-player/releases?per_page=20"
+    private const val ROUTE_KEY = "app_update_route"
+    // 国内 GitHub 镜像加速前缀，镜像线路依次试，失败自动换直连（反之亦然）。
+    private val MIRROR_PREFIXES = listOf("https://gh-proxy.com/", "https://ghfast.top/")
+
+    /** 更新线路：默认镜像（国内直连 GitHub 常慢/失败），设置里可切直连。 */
+    fun route(): UpdateRoute =
+        runCatching { Hawk.get<String>(ROUTE_KEY, null) }.getOrNull()
+            ?.let { runCatching { UpdateRoute.valueOf(it) }.getOrNull() } ?: UpdateRoute.MIRROR
+
+    fun setRoute(route: UpdateRoute) {
+        runCatching { Hawk.put(ROUTE_KEY, route.name) }
+    }
+
+    /** 按所选线路排下载地址：所选在前，另一条兜底，失败自动换。 */
+    internal fun orderedUrls(url: String, route: UpdateRoute = route()): List<String> {
+        val mirrors = MIRROR_PREFIXES.map { it + url }
+        return if (route == UpdateRoute.MIRROR) mirrors + url else listOf(url) + mirrors
+    }
     private val TAG_PATTERN = Regex("^sympl-(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
 
     suspend fun checkLatest(): AppRelease? = withContext(Dispatchers.IO) {
-        val body = runCatching {
-            val conn = URL(RELEASES_URL).openConnection() as HttpURLConnection
+        var body: String? = null
+        for (candidate in orderedUrls(RELEASES_URL)) {
+            body = runCatching {
+            val conn = URL(candidate).openConnection() as HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             conn.requestMethod = "GET"
@@ -44,8 +67,11 @@ internal object AppUpdate {
             conn.setRequestProperty("User-Agent", "SYMPL-Android")
             if (conn.responseCode !in 200..299) return@runCatching null
             conn.inputStream.bufferedReader().use { it.readText() }
-        }.getOrNull() ?: return@withContext null
-        runCatching { parseLatestRelease(JSONArray(body)) }.getOrNull()
+            }.getOrNull()
+            if (body != null) break
+        }
+        val bodyText = body ?: return@withContext null
+        runCatching { parseLatestRelease(JSONArray(bodyText)) }.getOrNull()
     }
 
     suspend fun download(context: Context, release: AppRelease, onProgress: (Int) -> Unit): File =
@@ -57,8 +83,31 @@ internal object AppUpdate {
                 return@withContext target
             }
             val tmp = File(dir, release.apkName + ".part")
+            var lastError: Exception? = null
+            for (candidate in orderedUrls(release.apkUrl)) {
+                try {
+                    return@withContext downloadOnce(candidate, release, dir, tmp, onProgress)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    tmp.delete()
+                    onProgress(0)
+                }
+            }
+            throw lastError ?: error("下载更新失败")
+        }
+
+    private suspend fun downloadOnce(
+        url: String,
+        release: AppRelease,
+        dir: File,
+        tmp: File,
+        onProgress: (Int) -> Unit,
+    ): File {
+            val target = File(dir, release.apkName)
             tmp.delete()
-            val conn = URL(release.apkUrl).openConnection() as HttpURLConnection
+            val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
             conn.instanceFollowRedirects = true
@@ -95,9 +144,9 @@ internal object AppUpdate {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
-            onProgress(100)
-            target
-        }
+            withContext(Dispatchers.Main) { onProgress(100) }
+            return target
+    }
 
     fun canInstall(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()

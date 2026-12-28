@@ -108,6 +108,7 @@ fun SettingsScreen(
     var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
     var pendingInstallApk by remember { mutableStateOf<File?>(null) }
     var showInstallPermission by remember { mutableStateOf(false) }
+    var updateRoute by remember { mutableStateOf(AppUpdate.route()) }
 
     fun tryInstallUpdate() {
         val apk = pendingInstallApk ?: return
@@ -301,6 +302,14 @@ fun SettingsScreen(
                         else -> "v${versionName(context)}"
                     },
                     onClick = { checkUpdate() },
+                )
+                SettingsRow(icon = Icons.Rounded.Download, iconColor = SettingsTint.Cyan, title = "更新线路",
+                    value = updateRoute.label,
+                    onClick = {
+                        updateRoute = if (updateRoute == UpdateRoute.MIRROR) UpdateRoute.DIRECT else UpdateRoute.MIRROR
+                        AppUpdate.setRoute(updateRoute)
+                        Toast.makeText(context, "更新线路：${updateRoute.label}，失败自动换另一条", Toast.LENGTH_SHORT).show()
+                    },
                 )
                 SettingsRow(icon = Icons.Rounded.History, iconColor = SettingsTint.Cyan, title = "更新日志",
                     value = "v${versionName(context)}",
