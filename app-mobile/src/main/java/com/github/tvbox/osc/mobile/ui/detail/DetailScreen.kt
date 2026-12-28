@@ -1743,15 +1743,19 @@ private fun IntroCard(
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
-                Text(
-                    text = info.name,
-                    fontSize = detailTitleFontSize(16),
-                    lineHeight = detailTitleLineHeight(),
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = info.name,
+                        fontSize = detailTitleFontSize(16),
+                        lineHeight = detailTitleLineHeight(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
+                }
                 Spacer(Modifier.height(8.dp))
                 if (info.sourceName.isNotBlank()) {
                     Row(
@@ -1877,8 +1881,9 @@ private fun IntroCard(
                 // 有 TMDB logo 时标题行换成 logo 图（h38 + 投影）
                 val logoUrl = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }
                     ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "original") }.orEmpty()
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 if (logoUrl.isNotEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(38.dp)) {
+                    Box(Modifier.weight(1f).height(38.dp)) {
                         AsyncImage(
                             model = rememberPicModel(logoUrl),
                             contentDescription = info.name,
@@ -1913,7 +1918,10 @@ private fun IntroCard(
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                }
+                DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
                 }
                 Spacer(Modifier.height(8.dp))
                 if (info.sourceName.isNotBlank()) {
@@ -2085,7 +2093,16 @@ private fun ColumnScope.IntroDetailSheetContent(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
                     .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 100.dp),
             ) {
-                Text(info.name, fontSize = detailTitleFontSize(16), lineHeight = detailTitleLineHeight(), fontWeight = FontWeight.Medium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        info.name,
+                        fontSize = detailTitleFontSize(16),
+                        lineHeight = detailTitleLineHeight(),
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
+                }
                 Text(
                     listOf(info.type, info.area, info.year.takeIf { it > 0 }?.toString().orEmpty())
                         .filter { it.isNotBlank() }.joinToString(" · "),

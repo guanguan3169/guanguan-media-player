@@ -94,25 +94,29 @@ internal fun ModernIntroCard(
                 .testTag("detailIntroInfo")
                 .modernClick(pressed = 0.985f, onClick = onToggle),
         ) {
-            if (logo.isNotEmpty()) {
-                AsyncImage(
-                    model = rememberPicModel(logo),
-                    contentDescription = info.name,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    modifier = Modifier.fillMaxWidth().height(34.dp),
-                )
-            } else {
-                Text(
-                    info.name,
-                    color = palette.label,
-                    fontSize = detailTitleFontSize(19),
-                    lineHeight = detailTitleFontSize(19) * (24f / 19f),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = shade,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (logo.isNotEmpty()) {
+                    AsyncImage(
+                        model = rememberPicModel(logo),
+                        contentDescription = info.name,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        modifier = Modifier.weight(1f).height(34.dp),
+                    )
+                } else {
+                    Text(
+                        info.name,
+                        color = palette.label,
+                        fontSize = detailTitleFontSize(19),
+                        lineHeight = detailTitleFontSize(19) * (24f / 19f),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = shade,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
             }
             Row(
                 Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),

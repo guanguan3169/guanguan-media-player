@@ -155,7 +155,17 @@ internal fun ColumnScope.ModernIntroSheetContent(
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
     ) {
-        Text(info.name, color = palette.label, fontSize = detailTitleFontSize(18), lineHeight = detailTitleLineHeight(), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                info.name,
+                color = palette.label,
+                fontSize = detailTitleFontSize(18),
+                lineHeight = detailTitleLineHeight(),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false),
+            )
+            DoubanRatingBadge(info.name, info.year, Modifier.padding(start = 8.dp))
+        }
         val meta = listOf(info.type, info.area, info.year.takeIf { it > 0 }?.toString().orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
         if (meta.isNotBlank()) Text(meta, color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 3.dp))
         listOf(
