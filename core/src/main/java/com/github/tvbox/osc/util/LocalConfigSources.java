@@ -21,7 +21,7 @@ import java.util.UUID;
 
 /** Device-local SAF authorizations. Backups contain configuration contents, never URI grants. */
 public final class LocalConfigSources {
-    public static final String SCRIPT_DIRECTORY = "Koreplay/peekpro_sources";
+    public static final String SCRIPT_DIRECTORY = "SYMPL/peekpro_sources";
     public static final String SCRIPT_CATALOG_NAME = "sources.json";
     public static final String SCRIPT_CATALOG_URL = "clan://localhost/" + SCRIPT_DIRECTORY + "/" + SCRIPT_CATALOG_NAME;
 

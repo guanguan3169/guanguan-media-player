@@ -44,7 +44,7 @@ android {
     namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
-        applicationId 'com.koreplay.mobile'
+        applicationId 'com.sympl.player'
         targetSdk 28
         versionName '1.6.0'
         versionCode productPackageVersionCode(versionName)
@@ -53,7 +53,7 @@ android {
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         // 外部回调链接 koreplay://（OAuthCallbackActivity）；debug 包用 koreplay-debug，和正式包同时安装不冲突
-        manifestPlaceholders = [deepLinkScheme: 'koreplay']
+        manifestPlaceholders = [deepLinkScheme: 'sympl']
     }
 
     packaging {
@@ -133,17 +133,15 @@ android {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/debug"
             minifyEnabled false
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
-            applicationIdSuffix '.debug'
             versionNameSuffix '.personal.51.debug'
-            manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
+            manifestPlaceholders.deepLinkScheme = 'sympl'
         }
         release {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
             minifyEnabled true
             // 个人版全内置：release 构建但保留 .debug 包名与官方版共存，固定钥匙本地重签
-            applicationIdSuffix '.debug'
             versionNameSuffix '.personal.51'
-            manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
+            manifestPlaceholders.deepLinkScheme = 'sympl'
             vcsInfo.include = false
             shrinkResources false // personal.21: 回退官方配置，资源压缩疑似模拟器启动崩溃
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')

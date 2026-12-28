@@ -62,7 +62,7 @@ object LocalScriptSourceStore {
     }
 
     /**
-     * 扫描 /storage/emulated/0/Koreplay/peekpro_sources/ 目录，双向同步本地 .py/.js 文件：
+     * 扫描 /storage/emulated/0/SYMPL/peekpro_sources/ 目录，双向同步本地 .py/.js 文件：
      * - 目录里新增的 .py/.js 自动登记进自定义站源并重建 sources.json；
      * - 目录里已删除的 .py/.js 自动从记录和 sources.json 中移除；
      * - HTTP/T4 自定义站源和现有脚本的自定义名称/ext/header 原样保留；

@@ -70,7 +70,7 @@ internal fun AboutDialog(
     SettingsFormDialog(
         icon = Icons.Rounded.Info,
         iconColor = SettingsTint.Blue,
-        title = "关于 Koreplay",
+        title = "关于 SYMPL",
         confirmText = "我知道了",
         dismissText = null,
         onConfirm = onDismiss,
@@ -179,7 +179,7 @@ private fun AboutHero(version: String) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Koreplay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+        Text("SYMPL", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
             if (version.isBlank()) "开发版" else "版本 $version",

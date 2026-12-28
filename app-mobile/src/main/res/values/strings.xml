@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Koreplay</string>
-    <string name="mobile_title">Koreplay 手机端</string>
+    <string name="app_name">SYMPL</string>
+    <string name="mobile_title">SYMPL 手机端</string>
     <string name="mobile_hint">占位界面，用于验证 core 层可独立复用</string>
     <string name="mobile_api_hint">接口地址</string>
     <string name="mobile_save">保存</string>

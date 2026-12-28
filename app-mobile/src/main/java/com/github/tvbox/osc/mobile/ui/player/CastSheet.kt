@@ -173,7 +173,7 @@ internal fun CastSheetContent(
                 Column(Modifier.weight(1f)) {
                     Text("正在投屏到 ${device.name}", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = if (device.type == CastDevice.TYPE_TVBOX) "Koreplay" else "DLNA",
+                        text = if (device.type == CastDevice.TYPE_TVBOX) "SYMPL" else "DLNA",
                         fontSize = 11.sp,
                         color = scheme.onSurfaceVariant,
                     )
@@ -220,7 +220,7 @@ internal fun CastSheetContent(
                 Column(Modifier.weight(1f)) {
                     Text(device.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = if (device.type == CastDevice.TYPE_TVBOX) "Koreplay · 点击投屏" else "DLNA · 点击投屏",
+                        text = if (device.type == CastDevice.TYPE_TVBOX) "SYMPL · 点击投屏" else "DLNA · 点击投屏",
                         fontSize = 11.sp,
                         color = scheme.onSurfaceVariant,
                     )

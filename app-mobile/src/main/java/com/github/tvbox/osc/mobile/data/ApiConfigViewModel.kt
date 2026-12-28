@@ -197,7 +197,7 @@ class ApiConfigViewModel : ViewModel() {
         }
     }
 
-    /** 扫描本地 Koreplay/peekpro_sources 目录并同步 .py/.js 站源。 */
+    /** 扫描本地 SYMPL/peekpro_sources 目录并同步 .py/.js 站源。 */
     fun syncLocalScriptSources(
         activity: Activity,
         activateIfAvailable: Boolean = false,
