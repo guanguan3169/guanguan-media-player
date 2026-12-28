@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
@@ -39,16 +40,21 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -59,7 +65,9 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.wallpaper.hasValidWallpaper
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,6 +101,70 @@ fun SettingsScreen(
     var showDisclaimer by remember { mutableStateOf(false) }
     var showClearCache by remember { mutableStateOf(false) }
     var clearingCache by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateRelease by remember { mutableStateOf<AppRelease?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf(0) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var pendingInstallApk by remember { mutableStateOf<File?>(null) }
+    var showInstallPermission by remember { mutableStateOf(false) }
+
+    fun tryInstallUpdate() {
+        val apk = pendingInstallApk ?: return
+        if (AppUpdate.canInstall(context)) {
+            pendingInstallApk = null
+            runCatching { AppUpdate.install(context, apk) }
+                .onFailure { Toast.makeText(context, "无法打开系统安装器", Toast.LENGTH_SHORT).show() }
+        } else {
+            showInstallPermission = true
+        }
+    }
+
+    // 从「安装未知应用」授权页返回后，自动继续刚才下载好的更新包安装。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, pendingInstallApk) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingInstallApk != null && AppUpdate.canInstall(context)) {
+                tryInstallUpdate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun checkUpdate() {
+        if (checkingUpdate || downloadingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            val release = AppUpdate.checkLatest()
+            checkingUpdate = false
+            when {
+                release == null -> Toast.makeText(context, "检查更新失败，请稍后再试", Toast.LENGTH_SHORT).show()
+                AppUpdate.compareVersions(release.version, versionName(context)) <= 0 ->
+                    Toast.makeText(context, "已是最新版本 v${versionName(context)}", Toast.LENGTH_SHORT).show()
+                else -> updateRelease = release
+            }
+        }
+    }
+
+    fun downloadUpdate(release: AppRelease) {
+        updateRelease = null
+        downloadingUpdate = true
+        updateProgress = 0
+        updateDownloadJob = scope.launch {
+            try {
+                val apk = AppUpdate.download(context, release) { updateProgress = it }
+                downloadingUpdate = false
+                pendingInstallApk = apk
+                tryInstallUpdate()
+            } catch (_: CancellationException) {
+                downloadingUpdate = false
+            } catch (e: Exception) {
+                downloadingUpdate = false
+                Toast.makeText(context, e.message ?: "下载更新失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         cacheSize = runCatching {
@@ -222,6 +294,14 @@ fun SettingsScreen(
         val tailGroups: @Composable () -> Unit = {
             SettingsGroup("其他") {
                 ExtensionRows("其他", before = true)
+                SettingsRow(icon = Icons.Rounded.Download, iconColor = SettingsTint.Green, title = "检查更新",
+                    value = when {
+                        checkingUpdate -> "检查中…"
+                        downloadingUpdate -> "下载中 $updateProgress%"
+                        else -> "v${versionName(context)}"
+                    },
+                    onClick = { checkUpdate() },
+                )
                 SettingsRow(icon = Icons.Rounded.History, iconColor = SettingsTint.Cyan, title = "更新日志",
                     value = "v${versionName(context)}",
                     onClick = onChangelog,
@@ -254,6 +334,68 @@ fun SettingsScreen(
 
     if (showDisclaimer) {
         DisclaimerDialog(onDismiss = { showDisclaimer = false })
+    }
+
+    updateRelease?.let { release ->
+        AlertDialog(
+            onDismissRequest = { updateRelease = null },
+            title = { Text("发现新版本 v${release.version}") },
+            text = {
+                Column {
+                    Text("当前版本 v${versionName(context)}" +
+                        if (release.apkSize > 0) "，安装包 ${formatBytes(release.apkSize)}" else "")
+                    if (release.notes.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(release.notes.take(500))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { downloadUpdate(release) }) { Text("下载并安装") }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateRelease = null }) { Text("稍后") }
+            },
+        )
+    }
+
+    if (downloadingUpdate) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("正在下载更新") },
+            text = {
+                Column {
+                    LinearProgressIndicator(
+                        progress = { updateProgress / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("已下载 $updateProgress%")
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { updateDownloadJob?.cancel() }) { Text("取消下载") }
+            },
+        )
+    }
+
+    if (showInstallPermission) {
+        AlertDialog(
+            onDismissRequest = { showInstallPermission = false },
+            title = { Text("需要安装权限") },
+            text = { Text("更新包已下载。需要允许 SYMPL 安装未知应用，授权后返回会自动继续安装。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showInstallPermission = false
+                    runCatching { AppUpdate.requestInstallPermission(context) }
+                        .onFailure { Toast.makeText(context, "无法打开授权页", Toast.LENGTH_SHORT).show() }
+                }) { Text("去授权") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInstallPermission = false }) { Text("稍后") }
+            },
+        )
     }
 
     if (showClearCache) {
