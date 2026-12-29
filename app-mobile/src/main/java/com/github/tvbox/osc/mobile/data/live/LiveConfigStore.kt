@@ -104,7 +104,7 @@ object LiveConfigStore {
                     variants = variants,
                     fromApi = true,
                 )
-                _configs.value = _configs.value + entry
+                _configs.value = normalizeLiveIds(_configs.value + entry)
                 persist()
             }
         }
@@ -174,7 +174,11 @@ object LiveConfigStore {
             val type = object : TypeToken<List<LiveConfigEntry>>() {}.type
             runCatching { gson.fromJson<List<LiveConfigEntry>>(raw, type) }.getOrNull()
                 ?.filter { it.url.isNotBlank() }
-                ?.let { return it }
+                ?.let { entries ->
+                    val repaired = normalizeLiveIds(entries)
+                    if (repaired != entries) Hawk.put(KEY_CONFIGS, gson.toJson(repaired))
+                    return repaired
+                }
         }
         // 首次进入：把已有的直播地址/历史迁成配置项
         val current = Hawk.get(HawkConfig.LIVE_API_URL, "").orEmpty().trim()
@@ -196,4 +200,18 @@ object LiveConfigStore {
 
     fun defaultName(url: String): String =
         url.substringBefore('?').trimEnd('/').substringAfterLast('/').substringBeforeLast('.').ifBlank { "直播源" }
+}
+
+internal fun normalizeLiveIds(entries: List<LiveConfigEntry>): List<LiveConfigEntry> {
+    // 编辑接口源会保留原 ID。沿用首项的选中状态，给后续重名项分配独立 ID。
+    val used = mutableSetOf<String>()
+    val reserved = entries.mapTo(mutableSetOf()) { it.id }
+    return entries.map { entry ->
+        if (used.add(entry.id)) return@map entry
+        var id: String
+        do {
+            id = java.util.UUID.randomUUID().toString()
+        } while (!reserved.add(id))
+        entry.copy(id = id)
+    }
 }

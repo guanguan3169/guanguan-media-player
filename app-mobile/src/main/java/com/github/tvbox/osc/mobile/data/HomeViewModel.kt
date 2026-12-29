@@ -131,7 +131,7 @@ class HomeViewModel : ViewModel() {
         if (CachePrefs.homeInstant) {
             val apiUrl = Hawk.get(HawkConfig.API_URL, "")
             HomeSnapshotStore.prefetchedNow(apiUrl)?.let { snapshot ->
-                if (ApiConfig.get().sourceBeanList.isEmpty()) applySnapshot(snapshot, emptyList())
+                if (!ApiConfig.get().hasConfigSources()) applySnapshot(snapshot, emptyList())
             }
         }
     }
@@ -150,7 +150,7 @@ class HomeViewModel : ViewModel() {
                 _configurationReady.value = true
                 return@load
             }
-            if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
+            if (force || !ApiConfig.get().hasConfigSources()) {
                 sourcesReady = false
                 // 冷启动：接口和爬虫还在初始化，先把上次的首页铺出来
                 if (!force) showLatestSnapshot()
