@@ -120,12 +120,15 @@ public class JsLoader {
         com.github.tvbox.osc.security.ExecutionGuard.require("quickjs");
         com.whl.quickjs.android.QuickJSLoader.init();
         recentKey = key;
-        // 直读原文件：文件改了就失效缓存重新加载
-        String fingerprint = fileFingerprint(api);
+        // 直读原文件：文件改了就失效缓存重新加载；api/ext 变了也要重新 init，
+        // 加载失败的 spider 不复用（否则一次 403 就一直 home 返回空）
+        String fingerprint = api + "|" + ext + "|" + fileFingerprint(api);
         if (spiders.containsKey(key)){
-            if (fingerprint.isEmpty() || fingerprint.equals(spiderFingerprints.get(key))) {
+            Spider cached = spiders.get(key);
+            boolean loaded = !(cached instanceof JsSpider) || ((JsSpider) cached).isLoaded();
+            if (loaded && fingerprint.equals(spiderFingerprints.get(key))) {
                 Log.i("JSLoader", "echo-getSpider cached "+key);
-                return spiders.get(key);
+                return cached;
             }
             Spider old = spiders.remove(key);
             if (old != null) old.destroy();

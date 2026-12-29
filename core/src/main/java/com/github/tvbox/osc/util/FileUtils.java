@@ -372,6 +372,18 @@ public class FileUtils {
 
     //JS  工具方法
     private static final Pattern URL_JOIN = Pattern.compile("^http.*\\.(js|txt|json)", Pattern.MULTILINE | Pattern.CASE_INSENSITIVE);
+
+    /** 错误页（403 HTML 等）不是脚本，不能缓存也不能当脚本用 */
+    private static boolean isInvalidScript(String content) {
+        if (TextUtils.isEmpty(content)) return true;
+        String trim = content.trim();
+        if (trim.startsWith("\uFEFF")) trim = trim.substring(1).trim();
+        String lower = trim.toLowerCase();
+        return lower.startsWith("<")
+                || lower.startsWith("{\"code\":404")
+                || lower.startsWith("404")
+                || lower.startsWith("not found");
+    }
     public static String loadModule(String name) {
         // Keep managed failures outside the legacy catch: an HTTP error page is never script source.
         if (LocalConfigSources.isManaged(App.getInstance(), name)) return loadManagedModule(name);
@@ -389,13 +401,15 @@ public class FileUtils {
             if (m.find()) {
                 if (!Hawk.get(HawkConfig.DEBUG_OPEN, false)) {
                     String cache = getCache(MD5.encode(name));
-                    rel= cache;
-                    if (StringUtils.isEmpty(cache)) {
+                    // 403 等错误页曾被当脚本缓存 7 天，缓存无效时重新拉
+                    if (StringUtils.isEmpty(cache) || isInvalidScript(cache)) {
                         String netStr = get(name);
-                        if (!TextUtils.isEmpty(netStr)) {
+                        if (!TextUtils.isEmpty(netStr) && !isInvalidScript(netStr)) {
                             setCache(604800, MD5.encode(name), netStr);
                         }
                         rel= netStr;
+                    } else {
+                        rel= cache;
                     }
                 } else {
                     rel= get(name);
@@ -539,7 +553,7 @@ public class FileUtils {
     public static String get(String str, Map<String, String> headerMap) {
         if (headerMap == null) {
             headerMap=new HashMap<>();
-            headerMap.put("User-Agent",str.startsWith("https://gitcode.net/") ? UA.random() : "okhttp/3.15");
+            headerMap.put("User-Agent", UA.random());
         }
         return OkHttp.string(str, headerMap);
     }

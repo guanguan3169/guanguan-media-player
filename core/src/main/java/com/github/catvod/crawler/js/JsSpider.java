@@ -190,11 +190,48 @@ public class JsSpider extends Spider {
         return cfg;
     }
 
+    /**
+     * api 带鉴权参数（如 drpy2.min.js?k=xxx）时，ext 和相对模块同站无参数会被服务端 403，
+     * 规则加载不到、home 返回空。同站且无 query 时把 api 的 query 跟过去；
+     * ext 是相对路径时先按 api 地址解析。
+     */
+    private String withApiQuery(String url) {
+        try {
+            if (url == null || api == null) return url;
+            int q = api.indexOf('?');
+            if (q < 0 || q == api.length() - 1) return url;
+            String query = api.substring(q + 1);
+            String target = url.trim();
+            if (target.startsWith("./") || target.startsWith("../")) {
+                target = UriUtil.resolve(api, target);
+            }
+            if (!target.startsWith("http://") && !target.startsWith("https://")) return url;
+            if (target.contains("?")) return target;
+            String apiHost = hostOf(api);
+            if (apiHost == null || !apiHost.equals(hostOf(target))) return target;
+            return target + "?" + query;
+        } catch (Throwable ignored) {
+            return url;
+        }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            int start = url.indexOf("://");
+            if (start < 0) return null;
+            int end = url.indexOf('/', start + 3);
+            return end < 0 ? url.substring(start + 3) : url.substring(start + 3, end);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     @Override
     public void init(Context context, String extend) {
         try {
-            if (cat) call("init", submit(() -> cfg(extend)).get());
-            else call("init", Json.valid(extend) ? ctx.parse(extend) : extend);
+            String ext = withApiQuery(extend);
+            if (cat) call("init", submit(() -> cfg(ext)).get());
+            else call("init", Json.valid(ext) ? ctx.parse(ext) : ext);
         }catch (Exception e){
 
         }
@@ -446,7 +483,7 @@ public class JsSpider extends Spider {
 
             @Override
             public String moduleNormalizeName(String moduleBaseName, String moduleName) {
-                return UriUtil.resolve(moduleBaseName, moduleName);
+                return withApiQuery(UriUtil.resolve(moduleBaseName, moduleName));
             }
         });
         ctx.setConsole(new QuickJSContext.Console() {
