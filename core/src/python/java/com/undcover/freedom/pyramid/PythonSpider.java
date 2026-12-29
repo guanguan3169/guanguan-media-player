@@ -72,7 +72,7 @@ public class PythonSpider extends Spider {
                 // personal.33：getDependence 里声明的是运行时已内置的 Python 库时直接跳过。
                 // 此前把 requests/pycryptodome 当要下载的源文件，去同目录拉不存在的
                 // requests.py，404 内容被注册成依赖，源 init 没跑完 homeContent 返回空（牛牛）。
-                if (isBuiltinDependence(api)) continue;
+                if (isBuiltinDependence(api) || isImportableModule(api)) continue;
                 Log.i("PyLoader", "echo-init api: " +api);
                 String depUrl = PythonLoader.getInstance().getUrlByApi(api);
                 if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(url, api);
@@ -110,6 +110,22 @@ public class PythonSpider extends Spider {
         int dot = name.indexOf('.');
         if (dot > 0) name = name.substring(0, dot);
         return BUILTIN_DEPENDENCES.contains(name);
+    }
+
+    /**
+     * SYMPL 1.8：依赖是 Python 标准库或已装模块（json/re/time/hashlib/
+     * urllib/concurrent.futures 等）时跳过下载。白名单列不全标准库，
+     * 改问 Python 本身 find_spec。05B 哔哩影视把标准库全列进
+     * getDependence，此前 json 被当 json.py 插件找、找不到提前返回，
+     * loadSuccess 不置位，上层换空蜘蛛，homeContent 空。
+     */
+    private boolean isImportableModule(String api) {
+        try {
+            PyObject ret = app.callAttr("isImportableModule", api);
+            return ret != null && ret.toBoolean();
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private String resolveDependenceUrl(String baseUrl, String api) {

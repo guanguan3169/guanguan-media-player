@@ -173,6 +173,23 @@ gParam = {
 def getDependence(ru):
     return getDependenceList(ru)
 
+def isImportableModule(name):
+    # getDependence 声明的是运行时可直接 import 的模块（标准库 json/re/time/
+    # hashlib/urllib/concurrent.futures 或已装第三方库）时返回 True，
+    # Java 侧据此跳过插件文件下载。05B 哔哩影视把标准库全列进
+    # getDependence，此前 Java 白名单只有第三方库，json 被当 json.py
+    # 插件去找、找不到提前返回，homeContent 空（原版同病）。
+    try:
+        import importlib.util
+        mod = str(name).strip()
+        if mod.endswith('.py'):
+            mod = mod[:-3]
+        if not mod or '/' in mod:
+            return False
+        return importlib.util.find_spec(mod.split('.')[0]) is not None
+    except Exception:
+        return False
+
 def getName(ru):
     result = ru.getName()
     return result
