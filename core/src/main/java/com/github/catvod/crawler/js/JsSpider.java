@@ -68,6 +68,9 @@ public class JsSpider extends Spider {
     private Global global;
     private boolean cat;
     private volatile boolean loaded;
+    // SYMPL 1.9：init 抛错（如 ext 拉取失败）标记失效，JsLoader 下次 getSpider
+    // 会销毁重建重试；此前 init 空 catch、loaded 只代表脚本求值，一次失败永久空。
+    private volatile boolean initFailed;
     private byte[] emptyModuleBytecode;
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
 
@@ -171,14 +174,15 @@ public class JsSpider extends Spider {
                 }
             }).get();
         } catch (InterruptedException | ExecutionException e) {
+            if ("init".equals(func)) initFailed = true;
             JsSpiderDiag.report(api, func, e);
             return null;
         }
     }
 
-    /** 源脚本是否加载成功 */
+    /** 源脚本是否加载成功（init 抛错也算失效，可重试） */
     public boolean isLoaded() {
-        return loaded && jsObject != null;
+        return loaded && jsObject != null && !initFailed;
     }
 
     private JSObject cfg(String ext) {
@@ -232,8 +236,9 @@ public class JsSpider extends Spider {
             String ext = withApiQuery(extend);
             if (cat) call("init", submit(() -> cfg(ext)).get());
             else call("init", Json.valid(ext) ? ctx.parse(ext) : ext);
-        }catch (Exception e){
-
+        } catch (Exception e) {
+            initFailed = true;
+            JsSpiderDiag.report(api, "init", e);
         }
     }
 

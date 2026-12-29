@@ -94,22 +94,35 @@ def createFile(file_path):
     if os.path.exists(file_path) is False:
         os.makedirs(file_path)
 
-def redirectResponse(tUrl):
-  rsp = requests.get(tUrl, allow_redirects=False, verify=False, timeout=PLUGIN_DOWNLOAD_TIMEOUT)
-  if 'Location' in rsp.headers:
-    return redirectResponse(rsp.headers['Location'])
-  else:
-    return rsp
+_PLUGIN_UA = ('Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
+
+def redirectResponse(tUrl, _depth=0):
+  # 带浏览器 UA：不少源站对 python-requests 默认 UA 直接回 403
+  rsp = requests.get(tUrl, allow_redirects=False, verify=False,
+                     timeout=PLUGIN_DOWNLOAD_TIMEOUT,
+                     headers={'User-Agent': _PLUGIN_UA})
+  if rsp.status_code in (301, 302, 303, 307, 308) and 'Location' in rsp.headers:
+    if _depth >= 10:
+        raise RuntimeError('插件下载重定向次数过多: ' + tUrl.split('?')[0])
+    return redirectResponse(parse.urljoin(tUrl, rsp.headers['Location']), _depth + 1)
+  return rsp
 
 def downloadFile(name,url):
-    try:
-        rsp = redirectResponse(url)
-        with open(name,'wb') as f:
-            f.write(rsp.content)
-        print(url)
-    except:
-        print(name + ' =======================================> error')
-        print(url)
+    # SYMPL 1.9：查状态码、失败显形。此前 403 错误页会被写进缓存 .py 当源，
+    # 加载失败静默空；下载失败时旧缓存还会冒充新代码。现在非 2xx/空内容
+    # 直接抛错，调用方走加载失败路径，不落错误页、不拿旧缓存顶替。
+    rsp = redirectResponse(url)
+    if not (200 <= rsp.status_code < 300):
+        raise RuntimeError('插件下载失败 HTTP %s: %s' % (rsp.status_code, url.split('?')[0]))
+    content = rsp.content
+    if not content:
+        raise RuntimeError('插件下载内容为空: ' + url.split('?')[0])
+    tmp = name + '.tmp'
+    with open(tmp,'wb') as f:
+        f.write(content)
+    os.replace(tmp, name)
+    print(url.split('?')[0])
 
 def downloadPlugin(basePath,url):
     createFile(basePath)

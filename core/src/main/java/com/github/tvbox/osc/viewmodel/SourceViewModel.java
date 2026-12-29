@@ -200,24 +200,40 @@ public class SourceViewModel extends ViewModel {
         }
     };
 
-    private static void cacheSort(String sourceKey, AbsSortXml sortXml) {
+    // SYMPL 1.9：缓存键含接口地址+站点指纹（type/api/ext/jar）。
+    // 此前只按 sourceKey，同 key 站切接口会串分类/推荐。
+    private static String sortCacheKey(String sourceKey, SourceBean sourceBean) {
+        String apiUrl = Hawk.get(HawkConfig.API_URL, "");
+        String fingerprint = sourceBean == null ? "" : sourceBean.getType() + "|"
+                + safe(sourceBean.getApi()) + "|" + safe(sourceBean.getExt())
+                + "|" + safe(sourceBean.getJar());
+        return MD5.string2MD5(apiUrl + "|" + fingerprint) + "|" + sourceKey;
+    }
+
+    private static void cacheSort(String cacheKey, String sourceKey, SourceBean sourceBean, AbsSortXml sortXml) {
         if (sortXml == null || sortXml.requestFailed || sortXml.recommendFailed) return;
         attachSortSource(sourceKey, sortXml);
-        SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1 && !hasHomeRecVideos(sortXml)) {
             return;
         }
         if (!shouldBypassSortCache(sourceKey, sourceBean) && !hasActionSort(sortXml)) {
-            sortCache.put(sourceKey, sortXml);
+            synchronized (sortCache) {
+                sortCache.put(cacheKey, sortXml);
+            }
         }
     }
 
     public static void clearSortCache(String sourceKey) {
-        sortCache.remove(sourceKey);
+        if (sourceKey == null) return;
+        synchronized (sortCache) {
+            sortCache.keySet().removeIf(key -> key.endsWith("|" + sourceKey));
+        }
     }
 
     public static void clearRuntimeCache() {
-        sortCache.clear();
+        synchronized (sortCache) {
+            sortCache.clear();
+        }
         extendCache.clear();
     }
 
@@ -321,8 +337,12 @@ public class SourceViewModel extends ViewModel {
             return;
         }
 
+        final String sortCacheKey = sortCacheKey(sourceKey, sourceBean);
         if (!shouldBypassSortCache(sourceKey, sourceBean)) {
-            AbsSortXml cached = sortCache.get(sourceKey);
+            AbsSortXml cached;
+            synchronized (sortCache) {
+                cached = sortCache.get(sortCacheKey);
+            }
             if (cached != null) {
                 int homeRec = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
                 boolean shouldUseCache = (homeRec != 1) || (cached.videoList != null && !cached.videoList.isEmpty());
@@ -381,7 +401,7 @@ public class SourceViewModel extends ViewModel {
                                 if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                     sortXml.videoList = absXml.movie.videoList;
                                     postSortResult(sourceKey, sortXml);
-                                    cacheSort(sourceKey, sortXml);
+                                    cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                                 } else {
                                     getHomeRecList(sourceBean, null, new HomeRecCallback() {
                                         @Override
@@ -389,13 +409,13 @@ public class SourceViewModel extends ViewModel {
                                             sortXml.recommendFailed = videos == null;
                                             sortXml.videoList = videos;
                                             postSortResult(sourceKey, sortXml);
-                                            cacheSort(sourceKey, sortXml);
+                                            cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                                         }
                                     });
                                 }
                             } else {
                                 postSortResult(sourceKey, sortXml);
-                                cacheSort(sourceKey, sortXml);
+                                cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                             }
                         } else {
                             trace("sort", sourceBean, "结束", "result=null elapsedMs=" + (System.currentTimeMillis() - startedAt));
@@ -450,12 +470,12 @@ public class SourceViewModel extends ViewModel {
                                         finalSortXml.recommendFailed = videos == null;
                                         finalSortXml.videoList = videos;
                                         postSortResult(sourceKey, finalSortXml);
-                                        cacheSort(sourceKey, finalSortXml);
+                                        cacheSort(sortCacheKey, sourceKey, sourceBean, finalSortXml);
                                     }
                                 });
                             } else {
                                 postSortResult(sourceKey, sortXml);
-                                cacheSort(sourceKey, sortXml);
+                                cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                             }
                         }
 
@@ -504,7 +524,7 @@ public class SourceViewModel extends ViewModel {
                                     // Type 4 has no separate homeVideoContent endpoint here.
                                     // An empty recommendation list in its home response is valid.
                                     postSortResult(sourceKey, sortXml);
-                                    cacheSort(sourceKey, sortXml);
+                                    cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                                 } else {
                                     postSortResult(sourceKey, null);
                                 }
@@ -543,7 +563,7 @@ public class SourceViewModel extends ViewModel {
                                 }
                             }
                             postSortResult(sourceKey, sortXml);
-                            cacheSort(sourceKey, sortXml);
+                            cacheSort(sortCacheKey, sourceKey, sourceBean, sortXml);
                         }
                     });
                 } catch (Exception ignored) {

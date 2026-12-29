@@ -69,6 +69,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -119,6 +120,8 @@ public class ApiConfig {
     private final Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService configLoadExecutor = Executors.newSingleThreadExecutor();
+    // SYMPL 1.9：配置加载代次。连切接口时只认最后一次，旧代次的解析结果/回调直接丢弃。
+    private final AtomicInteger configLoadGeneration = new AtomicInteger();
     private final ExecutorService jarLoadExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService danmuSearchExecutor = Executors.newSingleThreadExecutor();
     private final Set<String> warmedSearchSpiderKeys = new HashSet<>();
@@ -212,127 +215,199 @@ public class ApiConfig {
         return configUrl;
     }
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
+        loadConfig(useCache, callback, activity, configLoadGeneration.incrementAndGet());
+    }
+
+    private boolean isCurrentConfigLoad(int generation, String apiUrl) {
+        return generation == configLoadGeneration.get()
+                && apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""));
+    }
+
+    private void postConfigSuccess(LoadConfigCallback callback) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                callback.success();
+            }
+        });
+    }
+
+    private void postConfigError(LoadConfigCallback callback, String msg) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                callback.error(msg);
+            }
+        });
+    }
+
+    /** 后台线程解析配置；代次已旧则不解析。解析与 node 配置共用同一把锁防交错。 */
+    private boolean parseConfigIfCurrent(int generation, String apiUrl, String json) {
+        synchronized (this) {
+            if (!isCurrentConfigLoad(generation, apiUrl)) return false;
+            clearApiLinesIfUnmatched(apiUrl);
+            parseJson(apiUrl, json);
+            return true;
+        }
+    }
+
+    private void loadConfig(final boolean useCache, final LoadConfigCallback callback,
+                            final Activity activity, final int generation) {
+        // SYMPL 1.9：整份配置的读缓存/解析挪到后台单线程执行器，不再堵主线程；
+        // 连切接口时旧代次在解析前/回调前被丢弃，只认最后一次。
+        configLoadExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                loadConfigOnExecutor(useCache, callback, activity, generation);
+            }
+        });
+    }
+
+    private void loadConfigOnExecutor(boolean useCache, final LoadConfigCallback callback,
+                                      final Activity activity, final int generation) {
         // personal.32：旧 generated_configs 引用清单迁移到原路径直读地址后清理
         DirectScriptConfig.migrateLegacy(App.getInstance());
-        String apiUrl = Hawk.get(HawkConfig.API_URL, "");
+        final String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
-            callback.error("-1");
+            postConfigError(callback, "-1");
+            return;
+        }
+        if (!isCurrentConfigLoad(generation, apiUrl)) {
+            postConfigError(callback, "接口已切换");
             return;
         }
         if (DirectScriptConfig.isDirect(apiUrl)) {
-            loadDirectScriptConfig(apiUrl, callback);
+            loadDirectScriptConfig(apiUrl, callback, generation);
             return;
         }
         // The script catalog is regenerated at the same URL whenever custom sources change.
         final boolean allowCachedConfig = !LocalConfigSources.SCRIPT_CATALOG_URL.equals(apiUrl)
                 && !LocalConfigSources.isManaged(App.getInstance(), apiUrl);
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
+        final File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
         if (useCache && allowCachedConfig && cache.exists()) {
             try {
                 String json = readConfigFile(cache);
-                if (switchApiCollectionIfNeeded(apiUrl, json)) {
-                    loadConfig(false, callback, activity);
+                if (!isCurrentConfigLoad(generation, apiUrl)) {
+                    postConfigError(callback, "接口已切换");
                     return;
                 }
-                clearApiLinesIfUnmatched(apiUrl);
-                parseJson(apiUrl, json);
-                callback.success();
+                if (switchApiCollectionIfNeeded(apiUrl, json)) {
+                    loadConfig(false, callback, activity, generation);
+                    return;
+                }
+                if (parseConfigIfCurrent(generation, apiUrl, json)) {
+                    postConfigSuccess(callback);
+                } else {
+                    postConfigError(callback, "接口已切换");
+                }
                 return;
             } catch (Throwable th) {
                 th.printStackTrace();
             }
         }
-        String configUrl=configUrl(apiUrl);
-
-        final String configKey = TempKey;
+        final String configUrl;
+        final String configKey;
+        synchronized (this) {
+            configUrl = configUrl(apiUrl);
+            configKey = TempKey;
+        }
 
         fetchConfigAsync(apiUrl, configUrl, configKey, new ConfigFetchCallback() {
             @Override
-            public void success(String json) {
-                if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
-                    callback.error("接口已切换");
-                    return;
-                }
-                try {
-//                            LOG.longI("echo-ConfigJson", json);
-                    if (switchApiCollectionIfNeeded(apiUrl, json)) {
-                        FileUtils.saveCache(cache,json);
-                        loadConfig(false, callback, activity);
-                        return;
-                    }
-                    clearApiLinesIfUnmatched(apiUrl);
-                    parseJson(apiUrl, json);
-                    FileUtils.saveCache(cache,json);
-                    callback.success();
-                } catch (Throwable th) {
-                    th.printStackTrace();
-                    callback.error("配置解析失败");
-                }
-            }
-
-            @Override
-            public void error(String error) {
-                if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
-                    callback.error("接口已切换");
-                    return;
-                }
-                if (allowCachedConfig && cache.exists()) {
-                    try {
-                        String json = readConfigFile(cache);
-                        if (switchApiCollectionIfNeeded(apiUrl, json)) {
-                            loadConfig(false, callback, activity);
-                            return;
-                        }
-                        clearApiLinesIfUnmatched(apiUrl);
-                        parseJson(apiUrl, json);
-                        callback.success();
-                        return;
-                    } catch (Throwable th) {
-                        th.printStackTrace();
-                    }
-                }
-                callback.error("拉取配置失败\n" + error);
-            }
-        });
-    }
-
-    /** 扫描/单文件直读：现场按原路径生成站源列表，不落生成配置文件、不走配置缓存。 */
-    private void loadDirectScriptConfig(final String apiUrl, final LoadConfigCallback callback) {
-        configLoadExecutor.execute(new Runnable() {
-            @Override
-            public void run() {
-                String json = null;
-                String error = null;
-                try {
-                    json = DirectScriptConfig.buildConfigJson(apiUrl);
-                } catch (Throwable th) {
-                    error = th.getMessage() != null ? th.getMessage() : th.toString();
-                }
-                final String finalJson = json;
-                final String finalError = error;
-                mainHandler.post(new Runnable() {
+            public void success(final String json) {
+                // 拉取回调在主线程，解析再回后台执行器，别堵 UI
+                configLoadExecutor.execute(new Runnable() {
                     @Override
                     public void run() {
-                        if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
-                            callback.error("接口已切换");
-                            return;
-                        }
-                        if (finalError != null) {
-                            callback.error(finalError);
+                        if (!isCurrentConfigLoad(generation, apiUrl)) {
+                            postConfigError(callback, "接口已切换");
                             return;
                         }
                         try {
-                            clearApiLinesIfUnmatched(apiUrl);
-                            parseJson(apiUrl, finalJson);
-                            callback.success();
+                            if (switchApiCollectionIfNeeded(apiUrl, json)) {
+                                FileUtils.saveCache(cache, json);
+                                loadConfig(false, callback, activity, generation);
+                                return;
+                            }
+                            if (!parseConfigIfCurrent(generation, apiUrl, json)) {
+                                postConfigError(callback, "接口已切换");
+                                return;
+                            }
+                            FileUtils.saveCache(cache, json);
+                            if (isCurrentConfigLoad(generation, apiUrl)) {
+                                postConfigSuccess(callback);
+                            } else {
+                                postConfigError(callback, "接口已切换");
+                            }
                         } catch (Throwable th) {
                             th.printStackTrace();
-                            callback.error("配置解析失败");
+                            postConfigError(callback, "配置解析失败");
                         }
                     }
                 });
             }
+
+            @Override
+            public void error(final String error) {
+                configLoadExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isCurrentConfigLoad(generation, apiUrl)) {
+                            postConfigError(callback, "接口已切换");
+                            return;
+                        }
+                        if (allowCachedConfig && cache.exists()) {
+                            try {
+                                String json = readConfigFile(cache);
+                                if (switchApiCollectionIfNeeded(apiUrl, json)) {
+                                    loadConfig(false, callback, activity, generation);
+                                    return;
+                                }
+                                if (parseConfigIfCurrent(generation, apiUrl, json)) {
+                                    postConfigSuccess(callback);
+                                    return;
+                                }
+                                postConfigError(callback, "接口已切换");
+                                return;
+                            } catch (Throwable th) {
+                                th.printStackTrace();
+                            }
+                        }
+                        postConfigError(callback, "拉取配置失败\n" + error);
+                    }
+                });
+            }
         });
+    }
+
+    /** 扫描/单文件直读：现场按原路径生成站源列表，不落生成配置文件、不走配置缓存。已在后台执行器上。 */
+    private void loadDirectScriptConfig(final String apiUrl, final LoadConfigCallback callback,
+                                        final int generation) {
+        String json = null;
+        String error = null;
+        try {
+            json = DirectScriptConfig.buildConfigJson(apiUrl);
+        } catch (Throwable th) {
+            error = th.getMessage() != null ? th.getMessage() : th.toString();
+        }
+        if (!isCurrentConfigLoad(generation, apiUrl)) {
+            postConfigError(callback, "接口已切换");
+            return;
+        }
+        if (error != null) {
+            postConfigError(callback, error);
+            return;
+        }
+        try {
+            if (parseConfigIfCurrent(generation, apiUrl, json)) {
+                postConfigSuccess(callback);
+            } else {
+                postConfigError(callback, "接口已切换");
+            }
+        } catch (Throwable th) {
+            th.printStackTrace();
+            postConfigError(callback, "配置解析失败");
+        }
     }
 
     public void loadLiveConfig(boolean useCache, LoadConfigCallback callback) {
@@ -350,8 +425,12 @@ public class ApiConfig {
         }
         final String liveApiUrl = apiUrl;
         final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), liveApiUrl);
-        String liveApiConfigUrl = configUrl(liveApiUrl);
-        final String liveConfigKey = TempKey;
+        final String liveApiConfigUrl;
+        final String liveConfigKey;
+        synchronized (this) {
+            liveApiConfigUrl = configUrl(liveApiUrl);
+            liveConfigKey = TempKey;
+        }
         File live_cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(liveApiUrl));
         LOG.i("echo-load live config "+liveApiUrl);
         if (useCache && !managedLocal && live_cache.exists()) {

@@ -33,7 +33,11 @@ public class Connect {
     }
 
     public static Call to(String url, Req req, String tag) {
-        client = OkGoHelper.getDefaultClient();
+        // SYMPL 1.9：redirect:0 接上 noRedirect client。此前字段解析了没人执行，
+        // 要拿 302 Location 的源必空。
+        client = req.isRedirect() ? OkGoHelper.getDefaultClient()
+                : com.github.catvod.net.OkHttp.noRedirect();
+        if (client == null) client = OkGoHelper.getDefaultClient();
         if (req.hasTimeout()) {
             int connect = req.getConnectTimeout();
             int read = req.getReadTimeout();
@@ -170,6 +174,16 @@ public class Connect {
             }
             OkGo.getInstance().cancelTag(tag);
             cancelDefaultClient(tag);
+            // redirect:0 的请求跑在 noRedirect client 上，它的 dispatcher 也要掐
+            OkHttpClient noRedirect = OkGoHelper.getNoRedirectClient();
+            if (noRedirect != null && noRedirect != client) {
+                for (Call call : noRedirect.dispatcher().queuedCalls()) {
+                    if (tag.equals(call.request().tag())) call.cancel();
+                }
+                for (Call call : noRedirect.dispatcher().runningCalls()) {
+                    if (tag.equals(call.request().tag())) call.cancel();
+                }
+            }
         } catch (Exception e) {
         }
     }

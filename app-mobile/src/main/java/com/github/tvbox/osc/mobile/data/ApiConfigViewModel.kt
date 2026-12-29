@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,7 +44,13 @@ data class ApiLine(val name: String, val url: String, val raw: String) {
 class ApiConfigViewModel : ViewModel() {
     // Shared across page/view-model recreation. A late stop/rollback must never
     // tear down a service started by a subsequent selection.
-    companion object { private val activationMutex = Mutex() }
+    companion object {
+        private val activationMutex = Mutex()
+        // 只认最后一次切换：新切换取消上一次（排队中的直接取消，进行中的在挂起点停下），
+        // 代次校验再兜一层，旧切换的回调/回滚不许覆盖新切换的状态。
+        @Volatile private var activationJob: Job? = null
+        private val activationGeneration = java.util.concurrent.atomic.AtomicLong(0)
+    }
 
     private val _lines = MutableStateFlow<List<ApiLine>>(emptyList())
     val lines: StateFlow<List<ApiLine>> = _lines.asStateFlow()
@@ -481,27 +487,40 @@ class ApiConfigViewModel : ViewModel() {
     }
 
     private fun activate(activity: Activity, target: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-          withContext(NonCancellable) { activationMutex.withLock {
-            val previous = Hawk.get(HawkConfig.API_URL, "").orEmpty().trim()
-            rememberHome(previous)
-            restoreHome(target)
-            val isNode = NodeJsApiStore.isNodeUrl(target)
-            _status.value = ApiStatus.Loading(if (isNode) "正在准备 Node 服务..." else "正在切换接口...")
-            Hawk.put(HawkConfig.API_URL, target)
-            HistoryHelper.setApiHistory(target)
-            refresh()
+        // SYMPL 1.9：此前 NonCancellable+mutex 排队连切，每次切换都必须跑完
+        // （含主线程解析大配置），连点几下就卡死。改为只认最后一次：
+        // 新切换取消上一次，旧回调靠代次校验丢弃，不回滚、不改状态。
+        val generation = activationGeneration.incrementAndGet()
+        activationJob?.cancel()
+        activationJob = viewModelScope.launch {
+            try {
+                activationMutex.withLock {
+                    if (generation != activationGeneration.get()) return@withLock
+                    val previous = Hawk.get(HawkConfig.API_URL, "").orEmpty().trim()
+                    rememberHome(previous)
+                    restoreHome(target)
+                    val isNode = NodeJsApiStore.isNodeUrl(target)
+                    _status.value = ApiStatus.Loading(if (isNode) "正在准备 Node 服务..." else "正在切换接口...")
+                    Hawk.put(HawkConfig.API_URL, target)
+                    HistoryHelper.setApiHistory(target)
+                    refresh()
 
-            val result = if (isNode) activateNodeJs(activity, target) else activateTraditional(activity)
-            if (result.first) {
-                _status.value = ApiStatus.Ok(result.second.trim())
-                onDone()
-            } else {
-                _status.value = ApiStatus.Loading("正在恢复上一个接口...")
-                restorePrevious(activity, previous, target)
-                _status.value = ApiStatus.Fail(result.second)
+                    val result = if (isNode) activateNodeJs(activity, target) else activateTraditional(activity)
+                    if (generation != activationGeneration.get()) return@withLock
+                    if (result.first) {
+                        _status.value = ApiStatus.Ok(result.second.trim())
+                        onDone()
+                    } else {
+                        _status.value = ApiStatus.Loading("正在恢复上一个接口...")
+                        restorePrevious(activity, previous, target)
+                        if (generation != activationGeneration.get()) return@withLock
+                        _status.value = ApiStatus.Fail(result.second)
+                    }
+                }
+            } catch (error: CancellationException) {
+                // 被更新的切换取代：静默让位，状态由最后一次切换负责
+                throw error
             }
-          } }
         }
     }
 

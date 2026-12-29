@@ -157,15 +157,18 @@ public class PythonLoader {
 
     public Spider getSpider(String key, String url, String ext) throws Exception {
         if (app == null) throw new Exception("set application first");
-        // 直读原文件：文件改了（mtime/大小变）就失效缓存，重新加载原文件
-        String fingerprint = fileFingerprint(url);
+        // SYMPL 1.9：fingerprint 含 api+ext+本地文件版本（直读原文件改了也失效）。
+        // 此前 http 源 fingerprint 为空恒复用，改 ext/换文件还是旧蜘蛛。
+        String fingerprint = (url == null ? "" : url) + "|" + (ext == null ? "" : ext)
+                + "|" + fileFingerprint(url);
         if (spiders.containsKey(key)) {
-            if (fingerprint.isEmpty() || fingerprint.equals(spiderFingerprints.get(key))) {
+            if (fingerprint.equals(spiderFingerprints.get(key))) {
                 PyLog.d(key + " :缓存加载成功！");
                 return spiders.get(key);
             }
             Spider old = spiders.remove(key);
             if (old != null) old.destroy();
+            spiderFingerprints.remove(key);
         }
 
         // 使用ExecutorService来管理线程

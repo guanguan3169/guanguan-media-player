@@ -188,6 +188,12 @@ public class FileUtils {
             if (temp.exists()) temp.delete();
             response = OkGo.<File>get(url).execute();
             if (managedLocal && !response.isSuccessful()) throw new IOException("本地资源读取失败：HTTP " + response.code());
+            // SYMPL 1.9：非本地包也要查状态码。此前一次 403 就把错误页写进
+            // temp 并替换掉好 jar，且不可自愈；现在失败保旧 jar。
+            if (!response.isSuccessful()) {
+                LOG.i("echo-refreshSpiderFile HTTP " + response.code() + "，沿用旧文件 " + file.getName());
+                return file;
+            }
             if (response.body() == null) {
                 if (managedLocal) throw new IOException("本地配置资源没有返回内容");
                 return file;

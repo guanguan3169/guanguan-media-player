@@ -51,7 +51,14 @@ public class PythonSpider extends Spider {
 
     public void init(Context context, String url, String extend) {
         app = PythonLoader.getInstance().pyApp;
-        PyObject retValue = app.callAttr("downloadPlugin", cachePath, url);
+        PyObject retValue;
+        try {
+            retValue = app.callAttr("downloadPlugin", cachePath, url);
+        } catch (Exception e) {
+            // SYMPL 1.9：下载失败（403/空内容等）显形，不再静默空
+            PyToast.showCancelableToast(name + "下载插件失败：" + e.getMessage());
+            throw e;
+        }
         Uri uri = Uri.parse(url);
         String extInfo = extend;
         if (extInfo == null || extInfo.length() == 0) extInfo = uri.getQueryParameter("extend");
@@ -78,7 +85,13 @@ public class PythonSpider extends Spider {
                 if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(url, api);
                 if (!depUrl.isEmpty()) {
                     Log.i("PyLoader", "echo-init depUrl: " +depUrl);
-                    String tmpPath = app.callAttr("downloadPlugin", cachePath, depUrl).toString();
+                    String tmpPath;
+                    try {
+                        tmpPath = app.callAttr("downloadPlugin", cachePath, depUrl).toString();
+                    } catch (Exception e) {
+                        PyToast.showCancelableToast(api + "加载失败：" + e.getMessage());
+                        throw e;
+                    }
                     if (!new File(tmpPath).exists()) {
                         PyToast.showCancelableToast(api + "加载失败!");
                         return;

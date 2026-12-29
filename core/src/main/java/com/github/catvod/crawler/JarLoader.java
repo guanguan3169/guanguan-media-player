@@ -35,6 +35,8 @@ public class JarLoader {
     private final ConcurrentHashMap<String, Method> danmuClickMethods = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Method> danmuLongClickMethods = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    // SYMPL 1.9：站点 key -> 当前蜘蛛缓存键（jar+key+api/ext 指纹），指纹变了销毁旧蜘蛛
+    private final ConcurrentHashMap<String, String> spiderKeyBySite = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> siteJarKeys = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> aliases = new ConcurrentHashMap<>();
@@ -71,6 +73,7 @@ public class JarLoader {
         danmuClickMethods.clear();
         danmuLongClickMethods.clear();
         spiders.clear();
+        spiderKeyBySite.clear();
         locks.clear();
         siteJarKeys.clear();
         aliases.clear();
@@ -211,7 +214,9 @@ public class JarLoader {
         if (TextUtils.isEmpty(api)) return new SpiderNull();
 
         String jaKey = TextUtils.isEmpty(jar) ? MAIN_KEY : jarKey(jar);
-        String spKey = jaKey + key;
+        // SYMPL 1.9：缓存键补 api+ext 指纹。此前只按 jar+key，改 ext/同 key
+        // 不同接口还是旧蜘蛛（JS 侧 1.7 已修，Jar 没跟上）。
+        String spKey = jaKey + key + "|" + MD5.string2MD5(api + "|" + ext);
         recent = jaKey;
         siteJarKeys.put(key, jaKey);
         injectProxyPort(loaders.get(jaKey));
@@ -220,6 +225,16 @@ public class JarLoader {
         if (cached != null) {
             Log.i(TAG, "getSpider cached key=" + spKey);
             return cached;
+        }
+        String oldSpKey = spiderKeyBySite.put(key, spKey);
+        if (oldSpKey != null && !oldSpKey.equals(spKey)) {
+            Spider old = spiders.remove(oldSpKey);
+            if (old != null) {
+                try {
+                    old.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
         }
 
         try {
