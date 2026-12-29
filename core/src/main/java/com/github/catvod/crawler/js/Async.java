@@ -108,5 +108,18 @@ public class Async {
             }
             return value;
         }
+
+        /** 带超时等待：源 Promise 永不 resolve 时不能让首页无限骨架屏 */
+        public Object get(long timeoutMs) throws Exception {
+            if (!latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                throw new java.util.concurrent.TimeoutException(
+                        "源方法 " + (timeoutMs / 1000) + " 秒未返回（Promise 未 resolve，可能卡在异步请求/定时器）");
+            }
+            if (error != null) {
+                if (error instanceof Exception) throw (Exception) error;
+                throw new Exception(error);
+            }
+            return value;
+        }
     }
 }

@@ -177,24 +177,42 @@ public class JsSpider extends Spider {
             return null;
         }
         try {
-            return submit(() -> {
+            // SYMPL 1.12：只把「调用源方法 + 挂 then/catch」放 JS 单线程执行，
+            // 等 Promise 的 latch 必须在调用线程等。旧写法在 executor 线程里
+            // latch.await()，而 async:true 的 http 回调和 setTimeout 回调也要
+            // executor.submit 回同一单线程——回调排在等待者后面永不执行，
+            // smtv 这类全程 await req(async:true) 的源 init/home 永挂骨架屏。
+            Async.Result result = submit(() -> {
                 JsSpiderDiag.enter(api);
                 if (global != null) global.setFunc(func);
                 try {
-                    Async.Result result = Async.run(jsObject, func, args);
-                    Object value = result.get();
-                    if (result.isMissing()) JsSpiderDiag.report(api, func, "源没有实现 " + func);
-                    return value;
+                    return Async.run(jsObject, func, args);
                 } finally {
-                    if (global != null) global.clearFunc();
                     JsSpiderDiag.leave();
                 }
             }).get();
+            try {
+                Object value = result.get(timeoutMs(func));
+                if (result.isMissing()) JsSpiderDiag.report(api, func, "源没有实现 " + func);
+                return value;
+            } finally {
+                if (global != null) global.clearFunc();
+            }
         } catch (InterruptedException | ExecutionException e) {
             if ("init".equals(func)) initFailed = true;
             JsSpiderDiag.report(api, func, e);
             return null;
+        } catch (Exception e) {
+            // 超时等：显形报错返回空，首页走错误页而不是无限骨架屏
+            if ("init".equals(func)) initFailed = true;
+            JsSpiderDiag.report(api, func, e);
+            return null;
         }
+    }
+
+    private static long timeoutMs(String func) {
+        // play 可能逐条线路重试（smtv 最多 8 条 × 15 秒），给足；其余 90 秒
+        return "play".equals(func) ? 180_000L : 90_000L;
     }
 
     /** 源脚本是否加载成功（init 抛错也算失效，可重试） */
