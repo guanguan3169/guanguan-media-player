@@ -100,28 +100,34 @@ public class ApiConfig {
     private final SourceBean emptyHome = new SourceBean();
 
     private JarLoader jarLoader;
-    private synchronized JarLoader jarLoader() {
+    private final Object loaderLock = new Object();
+    private final Object parseLock = new Object();
+    private JarLoader jarLoader() { synchronized (loaderLock) {
         com.github.tvbox.osc.security.ExecutionGuard.require("java");
         if (jarLoader == null) jarLoader = new JarLoader();
         return jarLoader;
+        }
     }
     private JsLoader jsLoader;
-    private synchronized JsLoader jsLoader() {
+    private JsLoader jsLoader() { synchronized (loaderLock) {
         com.github.tvbox.osc.security.ExecutionGuard.require("quickjs");
         if (jsLoader == null) jsLoader = new JsLoader();
         return jsLoader;
+        }
     }
     private IPyLoader pyLoader;
-    private synchronized IPyLoader pyLoader() {
+    private IPyLoader pyLoader() { synchronized (loaderLock) {
         com.github.tvbox.osc.security.ExecutionGuard.require("python");
         if (pyLoader == null) pyLoader = new pyLoader();
         return pyLoader;
+        }
     }
     private final Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService configLoadExecutor = Executors.newSingleThreadExecutor();
     // SYMPL 1.9：配置加载代次。连切接口时只认最后一次，旧代次的解析结果/回调直接丢弃。
     private final AtomicInteger configLoadGeneration = new AtomicInteger();
+    private final ExecutorService configFetchExecutor = Executors.newFixedThreadPool(2);
     private final ExecutorService jarLoadExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService danmuSearchExecutor = Executors.newSingleThreadExecutor();
     private final Set<String> warmedSearchSpiderKeys = new HashSet<>();
@@ -243,7 +249,7 @@ public class ApiConfig {
 
     /** 后台线程解析配置；代次已旧则不解析。解析与 node 配置共用同一把锁防交错。 */
     private boolean parseConfigIfCurrent(int generation, String apiUrl, String json) {
-        synchronized (this) {
+        synchronized (parseLock) {
             if (!isCurrentConfigLoad(generation, apiUrl)) return false;
             clearApiLinesIfUnmatched(apiUrl);
             parseJson(apiUrl, json);
@@ -564,9 +570,16 @@ public class ApiConfig {
     }
 
     private void fetchConfigAsync(final String apiUrl, final String requestUrl, final String configKey, final ConfigFetchCallback callback) {
-        configLoadExecutor.execute(new Runnable() {
+        configFetchExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                // 过期拉取直接跳过，不占队列堵最后一次切换（直播配置 apiUrl 可能不是当前点播接口，只拦点播）
+                String currentApi = Hawk.get(HawkConfig.API_URL, "");
+                String liveApi = Hawk.get(HawkConfig.LIVE_API_URL, "");
+                if (!apiUrl.equals(currentApi) && !apiUrl.equals(liveApi)) {
+                    mainHandler.post(new Runnable() { @Override public void run() { callback.error("接口已切换"); } });
+                    return;
+                }
                 String result = "";
                 String error = "";
                 okhttp3.Response response = null;
@@ -1844,7 +1857,7 @@ public class ApiConfig {
 
     /** 切回普通接口时先摘掉 node 站点，避免加载失败时留着旧列表 */
     public void clearNodeSites() {
-        synchronized (this) {
+        synchronized (parseLock) {
             com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
             sourceBeanList.values().removeIf(ApiConfig::isNodeJsSource);
             if (isNodeJsSource(mHomeSource)) {
@@ -1858,7 +1871,7 @@ public class ApiConfig {
         if (orderedKeys == null || orderedKeys.isEmpty()) {
             return false;
         }
-        synchronized (this) {
+        synchronized (parseLock) {
             if (sourceBeanList.size() <= 1) {
                 return false;
             }
@@ -1891,7 +1904,7 @@ public class ApiConfig {
         if (key == null || key.isEmpty()) {
             return false;
         }
-        synchronized (this) {
+        synchronized (parseLock) {
             SourceBean removed = sourceBeanList.remove(key);
             if (removed == null) {
                 return false;
@@ -1906,7 +1919,7 @@ public class ApiConfig {
 
     /** 清空全部站点与当前首页站源（例如删除最后一个自定义站源且无其他接口时）。 */
     public void clearAllSources() {
-        synchronized (this) {
+        synchronized (parseLock) {
             com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
             sourceBeanList.clear();
             searchSourceBeanList = new ArrayList<>();

@@ -62,11 +62,35 @@ class MobileApp : App() {
         super.onCreate()
     }
 
+    /** 主线程卡 >3 秒落盘栈（files/anr-watchdog.log），下次卡死能定位卡在哪。 */
+    private fun startMainThreadWatchdog() {
+        val main = Looper.getMainLooper().thread
+        Thread {
+            var lastBeat = System.currentTimeMillis()
+            val beat = Runnable { lastBeat = System.currentTimeMillis() }
+            while (true) {
+                mainHandler.post(beat)
+                Thread.sleep(1000)
+                val stuck = System.currentTimeMillis() - lastBeat
+                if (stuck > 3000) {
+                    runCatching {
+                        val trace = main.stackTrace.joinToString("\n") { "  at $it" }
+                        java.io.File(filesDir, "anr-watchdog.log").appendText(
+                            "\n=== main stuck ${stuck}ms ${java.util.Date()} ===\n$trace\n")
+                    }
+                    Thread.sleep(5000)
+                    lastBeat = System.currentTimeMillis()
+                }
+            }
+        }.apply { isDaemon = true; name = "anr-watchdog" }.start()
+    }
+
     private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onClientCreate() {
         org.greenrobot.eventbus.EventBus.getDefault().register(this)
+        startMainThreadWatchdog()
         // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
         runCatching { ControlManager.get().startServer() }
         // 调试包打开 WebView DevTools（chrome://inspect / adb forward）

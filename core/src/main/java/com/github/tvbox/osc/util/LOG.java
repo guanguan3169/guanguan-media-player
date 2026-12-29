@@ -41,7 +41,7 @@ public class LOG {
         if (sourceKey != null) prefix.append(sourceKey);
         prefix.append("] ");
         if (phase != null) prefix.append(phase).append(" ");
-        String body = detail == null ? "null" : detail;
+        String body = detail == null ? "null" : (detail.length() > 2000 ? detail.substring(0, 2000) + "...[截断 " + detail.length() + "]" : detail);
         longI(prefix.toString(), body);
         // 开启「记录详细运行日志」时，同一条调试链路也落一份到本机文件，方便普通用户排查爬虫源问题
         DiagnosticLogger.appendRuntime(flow, prefix + body);

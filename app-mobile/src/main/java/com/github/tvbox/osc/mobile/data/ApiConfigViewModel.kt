@@ -14,6 +14,7 @@ import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -492,7 +493,8 @@ class ApiConfigViewModel : ViewModel() {
         // 新切换取消上一次，旧回调靠代次校验丢弃，不回滚、不改状态。
         val generation = activationGeneration.incrementAndGet()
         activationJob?.cancel()
-        activationJob = viewModelScope.launch {
+        activationJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(250) // 连切防抖：只让最后一次真正加载，中间点击不排队不解析
             try {
                 activationMutex.withLock {
                     if (generation != activationGeneration.get()) return@withLock
@@ -509,7 +511,7 @@ class ApiConfigViewModel : ViewModel() {
                     if (generation != activationGeneration.get()) return@withLock
                     if (result.first) {
                         _status.value = ApiStatus.Ok(result.second.trim())
-                        onDone()
+                        withContext(Dispatchers.Main) { onDone() }
                     } else {
                         _status.value = ApiStatus.Loading("正在恢复上一个接口...")
                         restorePrevious(activity, previous, target)
