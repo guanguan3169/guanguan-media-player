@@ -41,10 +41,19 @@ public class Connect {
         if (req.hasTimeout()) {
             int connect = req.getConnectTimeout();
             int read = req.getReadTimeout();
+            // SYMPL 1.11：smtv home 会 Promise.all 并发十几个筛选请求，OkHttp 默认
+            // per-host 5 个排队，callTimeout=max(connect,read) 会把排队时间也算进去，
+            // 没轮到执行就超时、分类/筛选整片空。放宽 JS 客户端并发，callTimeout 给足
+            // 连接+读取+排队余量。
+            okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+            dispatcher.setMaxRequests(64);
+            dispatcher.setMaxRequestsPerHost(32);
             client = client.newBuilder()
+                    .dispatcher(dispatcher)
                     .connectTimeout(connect, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .readTimeout(read, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .callTimeout(Math.max(connect, read), java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .writeTimeout(read, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .callTimeout((long) connect + read * 2L, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .build();
         }
         return client.newCall(getRequest(url, req, Headers.of(req.getHeader()), tag));

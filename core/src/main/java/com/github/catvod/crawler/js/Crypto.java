@@ -62,10 +62,18 @@ public class Crypto {
             if (keyBuf.length < 16) keyBuf = Arrays.copyOf(keyBuf, 16);
             byte[] ivBuf = iv == null ? new byte[0] : iv.getBytes();
             if (ivBuf.length < 16) ivBuf = Arrays.copyOf(ivBuf, 16);
-            Cipher cipher = Cipher.getInstance(mode + "Padding");
+            String transformation = mode == null || mode.isEmpty() ? "AES/ECB/PKCS5Padding" : mode;
+            transformation = transformation.replace("PKCS7Padding", "PKCS5Padding");
+            if (!transformation.contains("Padding") && !transformation.contains("NoPadding")) {
+                transformation = transformation + "Padding";
+            }
+            Cipher cipher = Cipher.getInstance(transformation);
             SecretKeySpec keySpec = new SecretKeySpec(keyBuf, "AES");
-            if (iv == null) cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec);
-            else cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec, new IvParameterSpec(ivBuf));
+            if (iv == null || transformation.contains("/ECB/")) {
+                cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec);
+            } else {
+                cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec, new IvParameterSpec(ivBuf));
+            }
             byte[] inBuf = inBase64 ? Base64.decode(input.replaceAll("_", "/").replaceAll("-", "+"), Base64.DEFAULT) : input.getBytes("UTF-8");
             return outBase64 ? Base64.encodeToString(cipher.doFinal(inBuf), Base64.NO_WRAP) : new String(cipher.doFinal(inBuf), "UTF-8");
         } catch (Exception e) {
@@ -75,12 +83,20 @@ public class Crypto {
     }
 
     public static String rsa(boolean pub, boolean encrypt, String input, boolean inBase64, String key, boolean outBase64) {
+        return rsa("RSA/ECB/PKCS1Padding", pub, encrypt, input, inBase64, key, outBase64);
+    }
+
+    /** mode 形如 RSA/PKCS1、RSA/ECB/PKCS1Padding、RSA/ECB/OAEPWithSHA-256AndMGF1Padding */
+    public static String rsa(String mode, boolean pub, boolean encrypt, String input, boolean inBase64, String key, boolean outBase64) {
         try {
             Key rsaKey = generateKey(pub, key);
             int len = getModulusLength(rsaKey);
             byte[] outBytes = new byte[0];
             byte[] inBytes = inBase64 ? Base64.decode(input.replaceAll("_", "/").replaceAll("-", "+"), Base64.DEFAULT) : input.getBytes("UTF-8");
-            Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            String transformation = mode == null || mode.isEmpty() ? "RSA/ECB/PKCS1Padding" : mode;
+            if (transformation.equalsIgnoreCase("RSA/PKCS1")) transformation = "RSA/ECB/PKCS1Padding";
+            else if (transformation.equalsIgnoreCase("RSA")) transformation = "RSA/ECB/PKCS1Padding";
+            Cipher cipher = Cipher.getInstance(transformation);
             cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, rsaKey);
             int blockLen = encrypt ? len / 8 - 11 : len / 8;
             int bufIdx = 0;

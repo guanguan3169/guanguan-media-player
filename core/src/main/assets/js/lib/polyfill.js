@@ -233,3 +233,69 @@ if (typeof globalThis.XMLHttpRequest === 'undefined') {
         }
     }
 }
+
+// local 双签名兼容：CatVod 标准是 local.get(命名空间,键)/set(命名空间,键,值)，
+// 一些模板源（smtv）先探签名再决定单参/双参；这里统一包一层，单参走默认命名空间，
+// 并补 getItem/setItem/removeItem。探针 local.get(k,k) 返回空串，源会正确走双参。
+if (typeof local !== 'undefined' && local && typeof local.get === 'function' && !local.__symplWrapped) {
+    const __nativeLocal = local
+    globalThis.local = {
+        __symplWrapped: true,
+        get(a, b) {
+            try { return b === undefined ? __nativeLocal.get('', String(a)) : __nativeLocal.get(String(a), String(b)) }
+            catch (e) { return '' }
+        },
+        set(a, b, c) {
+            try {
+                if (c === undefined) __nativeLocal.set('', String(a), String(b))
+                else __nativeLocal.set(String(a), String(b), String(c))
+            } catch (e) {}
+        },
+        delete(a, b) {
+            try { __nativeLocal.delete(b === undefined ? '' : String(a), String(b === undefined ? a : b)) } catch (e) {}
+        },
+        getItem(key) { const v = this.get('', String(key)); return v ? v : null },
+        setItem(key, value) { this.set('', String(key), String(value)) },
+        removeItem(key) { this.delete('', String(key)) },
+    }
+}
+
+// fetch 最小实现，压在 http 上：模板源家族有的用 fetch 代替 req
+if (typeof globalThis.fetch === 'undefined' && typeof http === 'function') {
+    globalThis.fetch = function (url, options) {
+        const opts = Object.assign({}, options || {})
+        if (opts.method) opts.method = String(opts.method).toLowerCase()
+        if (opts.body !== undefined && opts.data === undefined) {
+            opts.data = opts.body
+            if (typeof opts.body === 'string' && !opts.postType) opts.postType = 'form'
+        }
+        return http(String(url), opts).then(res => {
+            const content = res && res.content !== undefined && res.content !== null ? res.content : ''
+            const text = typeof content === 'string' ? content : String(content)
+            const headers = (res && res.headers) || {}
+            return {
+                ok: !!(res && res.ok),
+                status: (res && res.code) || 0,
+                url: (res && res.url) || String(url),
+                headers: {
+                    get(name) {
+                        const target = String(name).toLowerCase()
+                        for (const k in headers) if (String(k).toLowerCase() === target) {
+                            const v = headers[k]
+                            return Array.isArray(v) ? v[0] : v
+                        }
+                        return null
+                    },
+                    has(name) { return this.get(name) !== null },
+                },
+                text() { return Promise.resolve(text) },
+                json() { return Promise.resolve(JSON.parse(text)) },
+                arrayBuffer() {
+                    const bytes = new Uint8Array(text.length)
+                    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff
+                    return Promise.resolve(bytes.buffer)
+                },
+            }
+        })
+    }
+}

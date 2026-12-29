@@ -37,8 +37,11 @@ public class Json {
     }
 
     public static boolean valid(String text) {
+        if (text == null) return false;
+        String trim = text.trim();
         try {
-            new JSONObject(text);
+            if (trim.startsWith("[")) new JSONArray(trim);
+            else new JSONObject(trim);
             return true;
         } catch (Exception e) {
             return false;

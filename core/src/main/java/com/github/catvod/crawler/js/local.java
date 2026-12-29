@@ -17,7 +17,9 @@ public class local {@Keep@Function
             return Hawk.get("jsRuntime_" + str + "_" + str2, "");
         } catch (Exception e) {
             Hawk.delete(str);
-            return str2;
+            // 不能把第二参原样返回：smtv 用 local.get(k,k) 探签名，返回 k 会误判成
+            // 「key+默认值」型宿主，后续单参 get/set 与原生双/三参对不上、存储全失效
+            return "";
         }
     }@Keep@Function
     public void set(String str, String str2, String str3) {

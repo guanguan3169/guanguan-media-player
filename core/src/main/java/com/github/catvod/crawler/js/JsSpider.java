@@ -57,7 +57,24 @@ public class JsSpider extends Spider {
             "export const gzip = empty;\n" +
             "export const ungzip = empty;\n" +
             "export const encrypt = empty;\n" +
-            "export const decrypt = empty;";
+            "export const decrypt = empty;\n" +
+            // cat.js 的命名导出：库加载失败时 import {Crypto} 也不能因缺导出整站链接失败
+            "export const Crypto = empty;\n" +
+            "export const cheerio = empty;\n" +
+            "export const dayjs = empty;\n" +
+            "export const Uri = empty;\n" +
+            "export const _ = empty;\n" +
+            "export const html = empty;\n" +
+            "export const jinja2 = empty;\n" +
+            "export const jp = empty;\n" +
+            "export const jpo = empty;\n" +
+            "export const load = empty;\n" +
+            "export const merge = empty;\n" +
+            "export const parseHTML = empty;\n" +
+            "export const root = empty;\n" +
+            "export const text = empty;\n" +
+            "export const xml = empty;\n" +
+            "export const contains = empty;";
 
     private final ExecutorService executor;
     private final Class<?> dex;
@@ -189,8 +206,10 @@ public class JsSpider extends Spider {
         JSObject cfg = createObject();
         set(cfg, "stype", 3);
         set(cfg, "skey", TextUtils.isEmpty(siteKey) ? key : siteKey);
+        // smtv 模板 ext 是对象 {cos,main,masterKey,appId,edition}，必须原样以对象进 cfg.ext；
+        // 数组型 ext 同理。ctx.parse 返回 JSObject/JSArray 都可直接挂。
         if (Json.invalid(ext)) set(cfg, "ext", ext);
-        else set(cfg, "ext", (JSObject) ctx.parse(ext));
+        else set(cfg, "ext", ctx.parse(ext));
         return cfg;
     }
 
@@ -202,6 +221,9 @@ public class JsSpider extends Spider {
     private String withApiQuery(String url) {
         try {
             if (url == null || api == null) return url;
+            // ext 是 JSON 对象/数组字符串时不是地址，绝不能按相对路径改写
+            String trimmed = url.trim();
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) return url;
             int q = api.indexOf('?');
             if (q < 0 || q == api.length() - 1) return url;
             String query = api.substring(q + 1);
@@ -488,6 +510,8 @@ public class JsSpider extends Spider {
 
             @Override
             public String moduleNormalizeName(String moduleBaseName, String moduleName) {
+                // assets:// 内置库（cat.js 等）保持原样，不跟站点 api 拼、也不跟鉴权参数
+                if (moduleName != null && moduleName.startsWith("assets://")) return moduleName;
                 return withApiQuery(UriUtil.resolve(moduleBaseName, moduleName));
             }
         });

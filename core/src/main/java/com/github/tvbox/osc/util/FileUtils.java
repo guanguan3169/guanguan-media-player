@@ -395,12 +395,13 @@ public class FileUtils {
         if (LocalConfigSources.isManaged(App.getInstance(), name)) return loadManagedModule(name);
         String rel = null;
         try {
-            if (name.contains("gbk.js")) {
-                name = "gbk.js";
-            } else if (name.contains("模板.js")) {
-                name = "模板.js";
-            } else if (name.contains("cat.js")) {
-                name = "cat.js";
+            // SYMPL 1.11：smtv 等模板源 import assets://js/lib/cat.js（Crypto），
+            // 同类模板还会裸 import crypto-js/cheerio 等内置库。相对路径被解析成
+            // 站点同目录地址后服务端多半 404，必须先认内置库名再走网络。
+            String[] builtinLibs = {"gbk.js", "模板.js", "cat.js", "crypto-js.js",
+                    "cheerio.min.js", "similarity.js", "utils.js", "net.js", "polyfill.js"};
+            for (String lib : builtinLibs) {
+                if (name.contains(lib)) { name = lib; break; }
             }
             LOG.i("echo-loadModule "+name);
             Matcher m = URL_JOIN.matcher(name);
@@ -495,11 +496,14 @@ public class FileUtils {
     }
 
     public static String getAsOpen(String name) {
-        try {
-            InputStream is = App.getInstance().getAssets().open(name);
-            byte[] data = new byte[is.available()];
-            is.read(data);
-            return new String(data, "UTF-8");
+        // SYMPL 1.11：cat.js 约 486KB，available()+单次 read 不保证读满，
+        // 截断的脚本编译失败会让 import {Crypto} 的模板源整站加载为空。
+        try (InputStream is = App.getInstance().getAssets().open(name);
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = is.read(buffer)) != -1) out.write(buffer, 0, read);
+            return out.toString("UTF-8");
         } catch (Exception e) {
             e.printStackTrace();
         }
