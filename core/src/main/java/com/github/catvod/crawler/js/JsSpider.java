@@ -30,11 +30,14 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 
@@ -90,6 +93,9 @@ public class JsSpider extends Spider {
     private volatile boolean initFailed;
     private byte[] emptyModuleBytecode;
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
+    // SYMPL 1.13：正在等 Promise 的调用登记表，destroy 时逐个以错误完成，
+    // 等待线程立刻醒来报错，不干等 90/180 秒超时。
+    private final Set<Async.Result> activeResults = ConcurrentHashMap.newKeySet();
 
     public JsSpider(String key, String api, Class<?> cls) throws Exception {
         this.key = "J" + MD5.encode(key);
@@ -164,11 +170,21 @@ public class JsSpider extends Spider {
     }
 
     private void submit(Runnable runnable) {
-        if (!destroyed.get()) executor.submit(runnable);
+        if (destroyed.get()) return;
+        try {
+            executor.submit(runnable);
+        } catch (RejectedExecutionException ignored) {
+            // 与 destroy 的 shutdown 竞态：迟到任务安全丢弃，不崩进程
+        }
     }
 
     private <T> Future<T> submit(Callable<T> callable) {
-        return executor.submit(callable);
+        if (destroyed.get()) throw new IllegalStateException("源已销毁");
+        try {
+            return executor.submit(callable);
+        } catch (RejectedExecutionException e) {
+            throw new IllegalStateException("源已销毁", e);
+        }
     }
 
     private Object call(String func, Object... args) {
@@ -191,11 +207,15 @@ public class JsSpider extends Spider {
                     JsSpiderDiag.leave();
                 }
             }).get();
+            activeResults.add(result);
             try {
+                // 登记与 destroy 竞态：destroy 已扫过登记表时这里自己失败
+                if (destroyed.get()) result.fail(new IllegalStateException("源已销毁"));
                 Object value = result.get(timeoutMs(func));
                 if (result.isMissing()) JsSpiderDiag.report(api, func, "源没有实现 " + func);
                 return value;
             } finally {
+                activeResults.remove(result);
                 if (global != null) global.clearFunc();
             }
         } catch (InterruptedException | ExecutionException e) {
@@ -407,6 +427,15 @@ public class JsSpider extends Spider {
     @Override
     public void destroy() {
         if (!destroyed.compareAndSet(false, true)) return;
+        // SYMPL 1.13：先关 Global 的门（取消在途 async req 与定时器，
+        // 迟到回调一律丢弃），再唤醒所有等 Promise 的线程，最后才销毁
+        // JS 上下文并 shutdown executor。旧顺序只 shutdown 不设防，
+        // OkHttp 回调线程往已终止的池 submit 直接崩进程。
+        if (global != null) global.close();
+        for (Async.Result result : activeResults) {
+            result.fail(new IllegalStateException("源已销毁"));
+        }
+        activeResults.clear();
         try {
             executor.submit(() -> {
                 try {

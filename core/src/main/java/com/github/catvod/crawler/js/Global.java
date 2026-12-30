@@ -19,9 +19,12 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.URLEncoder;
 
+import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -33,6 +36,58 @@ public class Global {
     private final Timer timer;
     private final String httpTag;
     private volatile String func;
+    // SYMPL 1.13：spider 销毁（切接口/切站重建）后 executor 已 shutdown，
+    // 在途 async req 的 OkHttp 回调再 submit 会抛 RejectedExecutionException
+    // 直接崩进程（1.12 真机启动崩溃）。closed 在销毁最先置位：迟到回调
+    // 一律安全丢弃，在途 call 全部取消，等待的 Promise 由 JsSpider.destroy
+    // 主动以错误完成，不干等超时。
+    private volatile boolean closed;
+    private final Set<Call> inFlight = ConcurrentHashMap.newKeySet();
+
+    /** spider 销毁时调用：先关门，再取消在途请求与定时器 */
+    public void close() {
+        closed = true;
+        try {
+            timer.cancel();
+        } catch (Throwable ignored) {
+        }
+        for (Call call : inFlight) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+        inFlight.clear();
+    }
+
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /**
+     * 回调统一入口：已关直接丢弃；submit 与 shutdown 竞态被拒也丢弃；
+     * 已排队但执行前被关的，执行时再判一次，绝不碰已销毁的 JS 上下文。
+     * onDropped 做资源清理（如关 Response body）。
+     */
+    private boolean postToJs(Runnable runnable, Runnable onDropped) {
+        if (closed) {
+            if (onDropped != null) onDropped.run();
+            return false;
+        }
+        try {
+            executor.submit(() -> {
+                if (closed) {
+                    if (onDropped != null) onDropped.run();
+                    return;
+                }
+                runnable.run();
+            });
+            return true;
+        } catch (RejectedExecutionException e) {
+            if (onDropped != null) onDropped.run();
+            return false;
+        }
+    }
 
     public Global(ExecutorService executor) {
         this(executor, "js_okhttp_tag");
@@ -319,6 +374,7 @@ public class Global {
     }
 
     private JSObject req(String url, JSObject options) {
+        if (closed) return Connect.error(runtime);
         try {
             Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
             Response res = Connect.to(url, req, httpTag()).execute();
@@ -335,8 +391,17 @@ public class Global {
     public JSObject _http(String url, JSObject options) {
         JSFunction complete = options.getJSFunction("complete");
         if (complete == null) return req(url, options);
+        if (closed) return Connect.error(runtime);
         Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
-        Connect.to(url, req, httpTag()).enqueue(getCallback(complete, req));
+        Call call = Connect.to(url, req, httpTag());
+        inFlight.add(call);
+        // add 与 close() 竞态：close 已扫过 inFlight 时这里自己取消
+        if (closed) {
+            inFlight.remove(call);
+            call.cancel();
+            return Connect.error(runtime);
+        }
+        call.enqueue(getCallback(complete, req));
         return null;
     }
 
@@ -375,31 +440,39 @@ public class Global {
     @Keep
     @Function
     public void setTimeout(JSFunction func, Integer delay) {
+        if (closed) return;
         func.hold();
-        timer.schedule(new TimerTask() {
-            @Override
-            public void run() {
-                if (!executor.isShutdown()) executor.submit(() -> {func.call();});
-            }
-        }, delay);
+        try {
+            timer.schedule(new TimerTask() {
+                @Override
+                public void run() {
+                    postToJs(() -> func.call(), null);
+                }
+            }, delay == null ? 0 : Math.max(0, delay));
+        } catch (IllegalStateException e) {
+            // timer 已被 close() 取消，迟到的 setTimeout 直接丢弃
+        }
     }
 
     private Callback getCallback(JSFunction complete, Req req) {
         return new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response res) {
+                inFlight.remove(call);
+                if (closed) {
+                    res.close();
+                    return;
+                }
                 Connect.check(call.request().url().toString(), res);
-                executor.submit(() -> {
-                    complete.call(Connect.success(runtime, req, res));
-                });
+                postToJs(() -> complete.call(Connect.success(runtime, req, res)), res::close);
             }
 
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                inFlight.remove(call);
+                if (closed) return;
                 JsSpiderDiag.http(call.request().url().toString(), "请求异常 " + e);
-                executor.submit(() -> {
-                    complete.call(Connect.error(runtime));
-                });
+                postToJs(() -> complete.call(Connect.error(runtime)), null);
             }
         };
     }

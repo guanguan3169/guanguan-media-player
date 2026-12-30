@@ -5,6 +5,7 @@ import com.whl.quickjs.wrapper.JSFunction;
 import com.whl.quickjs.wrapper.JSObject;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class Async {
 
@@ -77,11 +78,15 @@ public class Async {
 
     public static class Result {
         private final CountDownLatch latch = new CountDownLatch(1);
+        // SYMPL 1.13：完成只认第一次。超时/销毁后迟到的 resolve、销毁时
+        // 主动 fail、正常回调三方竞态，谁先到谁生效，其余安全丢弃。
+        private final AtomicBoolean done = new AtomicBoolean(false);
         private Object value;
         private Throwable error;
         private boolean missing;
 
         void complete(Object value) {
+            if (!done.compareAndSet(false, true)) return;
             this.value = value;
             latch.countDown();
         }
@@ -96,8 +101,14 @@ public class Async {
         }
 
         void completeExceptionally(Throwable error) {
+            if (!done.compareAndSet(false, true)) return;
             this.error = error;
             latch.countDown();
+        }
+
+        /** spider 销毁时唤醒等待者，不让 latch 干等到超时 */
+        public void fail(Throwable error) {
+            completeExceptionally(error);
         }
 
         public Object get() throws Exception {
