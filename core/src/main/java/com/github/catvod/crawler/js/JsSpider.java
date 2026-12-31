@@ -490,7 +490,14 @@ public class JsSpider extends Spider {
                     content = content.replaceAll("__JS_SPIDER__\\s*=", "export default ");
                 }
                 String moduleExtName = "default";
-                if (content.contains("__jsEvalReturn") && !content.contains("export default")) {
+                // SYMPL 1.17：gg5 这类双导出模板同时有 __jsEvalReturn 和
+                // export default。SPIDER_STRING_CODE 优先走 __jsEvalReturn
+                // （CatVod 约定，init 收 cfg 对象含 ext），cat 标记必须跟它
+                // 一致；旧条件要求「有 __jsEvalReturn 且无 export default」
+                // 才置 cat，双导出源 init 收到的是 ext 裸字符串，源里
+                // cfg.ext 取不到、域名为空，home 恒返回空分类（星剧/火花
+                // 首页暂无内容，OK影视正常）。
+                if (content.contains("__jsEvalReturn")) {
                     moduleExtName = "__jsEvalReturn";
                     cat = true;
                 }
@@ -507,6 +514,13 @@ public class JsSpider extends Spider {
             jsObject = (JSObject) get(ctx.getGlobalObject(), key);
             if (jsObject != null) {
                 jsObject.hold();
+                // SPIDER_STRING_CODE 走 __jsEvalReturn 时给对象打了 is_cat，
+                // 以它为准再同步一次，避免脚本形态判断与实际入口不一致
+                try {
+                    Object isCat = get(jsObject, "is_cat");
+                    if (Boolean.TRUE.equals(isCat)) cat = true;
+                } catch (Throwable ignored) {
+                }
                 loaded = true;
             } else {
                 JsSpiderDiag.report(api, "load", "源没有导出爬虫对象");
