@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -145,7 +146,7 @@ class DetailViewModel : ViewModel() {
                     }
                 }.firstOrNull()
             }
-            kotlinx.coroutines.ensureActive()
+            ensureActive()
             _state.update { it.copy(searchingFallback = false) }
             if (generation != playRequestId || _state.value.info !== info) return@launch
             if (replacement == null || !PlaybackPrefs.autoFallback) {
