@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -774,6 +775,10 @@ fun ApiConfigScreen(
             )
         }
     }
+    // 深测页是盖在接口配置页上的整页浮层（不是独立导航目的地）：手势/返回键
+    // 必须先关深测回接口配置页（tab 与滚动位置都在原页保留、测试不中断），
+    // 再返回才由导航栈回设置页。没这行时系统返回直接 pop 掉整个接口配置页。
+    BackHandler(enabled = deepLine != null) { deepLine = null }
     deepLine?.let { line ->
         Box(Modifier.fillMaxSize().background(scheme.surface)) {
             ApiDeepTestPage(

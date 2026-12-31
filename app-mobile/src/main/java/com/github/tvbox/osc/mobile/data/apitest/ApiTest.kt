@@ -157,7 +157,9 @@ private class TestFailure(message: String, val detail: String = "") : Exception(
 object ApiTestController {
     private const val STORE_KEY = "apiTestResults:v1"
     private const val SLOW_MS = 5_000L
-    private const val CONFIG_TIMEOUT_MS = 12_000L
+    // 网址型接口（如摸鱼）源站不稳时单次拉取要 ~11 秒才回 504，12 秒总超时
+    // 连一次完整重试都跑不完就被掐成「连接中断」；放宽到能跑完 3 次尝试。
+    private const val CONFIG_TIMEOUT_MS = 38_000L
     private const val SITE_TIMEOUT_MS = 15_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -173,7 +175,7 @@ object ApiTestController {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     val isTesting: Boolean get() = job?.isActive == true
@@ -247,9 +249,11 @@ object ApiTestController {
     // ---- 常规：测配置本身 ----
 
     private suspend fun testConfig(line: ApiLine, activeUrl: String, gen: Int) {
+        // 先存上次深测结果再写「测试中」：顺序反了 prevDeep 永远为空，
+        // 初步重测会把深测小牌（92/100 站正常）直接刷没、失败就变红。
+        val prevDeep = _results.value[line.url]?.takeIf { it.deepDone }
         put(line, LineTestResult(line.url, line.category, TestStatus.RUNNING), gen)
         val started = System.currentTimeMillis()
-        val prevDeep = _results.value[line.url]?.takeIf { it.deepDone }
         val result = try {
             // 当前使用中的接口和深测一样用已加载站列表判定：网址型接口（如摸鱼
             // http://www.y456y.com）正常切换时靠缓存/已加载配置能用，初步测试再
@@ -282,11 +286,20 @@ object ApiTestController {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            LineTestResult(
-                url = line.url, category = line.category, status = TestStatus.FAIL,
-                elapsedMs = System.currentTimeMillis() - started,
-                reason = describe(e), finishedAt = System.currentTimeMillis(),
-            )
+            if (prevDeep != null) {
+                // 上次深测能测（站大多正常）的接口，这次初步拉配置失败多半是
+                // 源站一时不稳，不许把深测结果刷成红；保留深测小牌并注明。
+                prevDeep.copy(
+                    status = if (prevDeep.deepFail > 0) TestStatus.SLOW else TestStatus.OK,
+                    reason = "这次没拉下配置（${describe(e)}），显示上次深测结果",
+                )
+            } else {
+                LineTestResult(
+                    url = line.url, category = line.category, status = TestStatus.FAIL,
+                    elapsedMs = System.currentTimeMillis() - started,
+                    reason = describe(e), finishedAt = System.currentTimeMillis(),
+                )
+            }
         }
         put(line, result, gen)
     }
@@ -643,12 +656,13 @@ object ApiTestController {
     /**
      * 拉配置照正常加载路径（ApiConfig.configRequestBuilder）：不带浏览器 UA，
      * 网址型接口对浏览器 UA 回落地页 HTML、对 okhttp UA 回配置；连接中断/504
-     * 这类瞬时失败重试一次；拉到 HTML 落地页再换浏览器 UA 试一次，
+     * 这类瞬时失败重试两次（摸鱼源站实测多数时候 ~11 秒回 504、偶尔才回
+     * 配置，一次重试不够）；拉到 HTML 落地页再换浏览器 UA 试一次，
      * 哪条能通走哪条，不许一条路失败就报红。
      */
     private fun httpGetConfig(url: String): String {
         var lastError: Exception? = null
-        for (attempt in 0..1) {
+        for (attempt in 0..2) {
             try {
                 val body = httpGet(url, browserUa = false)
                 if (!looksLikeHtml(body)) return body
@@ -659,7 +673,7 @@ object ApiTestController {
                 lastError = e
                 val retryable = e is IOException ||
                     (e is TestFailure && Regex("HTTP 50[234]").containsMatchIn(e.message.orEmpty()))
-                if (!retryable || attempt == 1) throw e
+                if (!retryable || attempt == 2) throw e
                 Thread.sleep(500)
             }
         }
