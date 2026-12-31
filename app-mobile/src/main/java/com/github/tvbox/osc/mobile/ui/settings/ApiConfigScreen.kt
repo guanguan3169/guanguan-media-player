@@ -96,6 +96,11 @@ import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
+import com.github.tvbox.osc.mobile.data.apitest.ApiTestController
+import com.github.tvbox.osc.mobile.data.apitest.LineTestResult
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.util.HawkConfig
+import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.ui.component.rememberReorderableLazyListState
 import com.github.tvbox.osc.mobile.ui.component.reorderDragHandle
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
@@ -140,6 +145,10 @@ fun ApiConfigScreen(
     var dragDelta by remember { mutableFloatStateOf(0f) }
     var cardHeight by remember { mutableIntStateOf(0) }
     var configTab by remember { mutableIntStateOf(0) }
+    val testResults by ApiTestController.results.collectAsStateWithLifecycle()
+    val testingTab by ApiTestController.testingTab.collectAsStateWithLifecycle()
+    val deepTestingUrl by ApiTestController.deepUrl.collectAsStateWithLifecycle()
+    var deepLine by remember { mutableStateOf<ApiLine?>(null) }
     var importBusy by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var pendingZip by remember { mutableStateOf<LocalConfigImporter.ImportedPackage?>(null) }
@@ -256,6 +265,34 @@ fun ApiConfigScreen(
     // 横屏/平板：让开挖孔，整页限宽居中
     Column(Modifier.fillMaxSize().adaptivePage()) {
         SettingsTopBar(title = "接口配置", onBack = onBack) {
+            // 测试小牌（1.15）：只测当前 tab，测试中变停止可取消
+            val testing = testingTab != null || deepTestingUrl != null
+            Box(
+                Modifier.clip(RoundedCornerShape(9.dp))
+                    .background(if (testing) scheme.errorContainer else scheme.primaryContainer)
+                    .clickable {
+                        if (testing) {
+                            ApiTestController.stop()
+                        } else {
+                            val tabLinesNow = lines.filter {
+                                it.category == configTab && !LocalScriptSourceStore.isAggregate(it.url)
+                            }
+                            if (tabLinesNow.isNotEmpty()) {
+                                ApiTestController.testTab(configTab, tabLinesNow, activeUrl)
+                            } else {
+                                Toast.makeText(context, "当前分类没有接口可测", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    .padding(horizontal = 13.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    if (testing) "停止" else "测试",
+                    fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (testing) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(2.dp))
             // 加号统一入口：常规弹添加框，扫描/单文件直接去设备目录选，不弹窗
             SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
                 when (configTab) {
@@ -294,6 +331,7 @@ fun ApiConfigScreen(
         }
 
         val tabLines = lines.filter { it.category == configTab && !LocalScriptSourceStore.isAggregate(it.url) }
+        ApiTestSummary(tabLines, testResults)
         if (tabLines.isEmpty()) {
             SettingsEmpty(
                 icon = Icons.Outlined.Api,
@@ -352,6 +390,13 @@ fun ApiConfigScreen(
                         },
                         onDelete = { deleting = line },
                         onNodeCacheSettings = { cacheSettings = line },
+                        testResult = testResults[line.url],
+                        onTestBadge = {
+                            deepLine = line
+                            if (deepTestingUrl == null && testingTab == null) {
+                                ApiTestController.deepTest(line, activeUrl)
+                            }
+                        },
                         modifier = Modifier
                             .zIndex(if (index == draggingIndex) 1f else 0f)
                             .graphicsLayer {
@@ -729,6 +774,34 @@ fun ApiConfigScreen(
             )
         }
     }
+    deepLine?.let { line ->
+        Box(Modifier.fillMaxSize().background(scheme.surface)) {
+            ApiDeepTestPage(
+                line = line,
+                result = testResults[line.url],
+                testing = deepTestingUrl == line.url || testingTab != null,
+                onBack = { deepLine = null },
+                onRetestFailed = { ApiTestController.deepTest(line, activeUrl, onlyFailed = true) },
+                onSwitchSite = { site ->
+                    fun goSite() {
+                        val bean = ApiConfig.get().sourceBeanList.firstOrNull { it.key == site.key }
+                        if (bean != null) {
+                            ApiConfig.get().setSourceBean(bean)
+                            Hawk.put(HawkConfig.HOME_API, site.key)
+                        }
+                        deepLine = null
+                        onApplied()
+                        Toast.makeText(context, "已切到站源\"${site.name}\"", Toast.LENGTH_SHORT).show()
+                    }
+                    if (line.url == activeUrl) {
+                        goSite()
+                    } else {
+                        vm.apply(line, activity) { goSite() }
+                    }
+                },
+            )
+        }
+    }
 }
 
 @Composable
@@ -740,6 +813,8 @@ private fun ApiConfigCard(
     onCopy: () -> Unit,
     onDelete: () -> Unit,
     onNodeCacheSettings: () -> Unit,
+    testResult: LineTestResult? = null,
+    onTestBadge: () -> Unit = {},
     modifier: Modifier = Modifier,
     dragHandle: @Composable () -> Unit,
 ) {
@@ -799,6 +874,7 @@ private fun ApiConfigCard(
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,
                 )
+                ApiTestBadge(testResult, line.category, onTestBadge)
             }
             Box(Modifier.padding(horizontal = 4.dp)) { dragHandle() }
             Box {
@@ -816,6 +892,11 @@ private fun ApiConfigCard(
                             text = { Text("Node.js 缓存设置", color = scheme.onSurface) },
                             leadingIcon = { Icon(Icons.Rounded.Cached, null, tint = scheme.onSurfaceVariant) },
                             onClick = { menu = false; onNodeCacheSettings() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("深测站源", color = scheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = scheme.onSurfaceVariant) },
+                            onClick = { menu = false; onTestBadge() },
                         )
                         DropdownMenuItem(
                             text = { Text("编辑", color = scheme.onSurface) },
