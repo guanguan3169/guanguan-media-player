@@ -77,7 +77,7 @@ internal fun NavRange(
         unit == "%" -> "%.2f".format(java.util.Locale.ROOT, value * 100).trimEnd('0').trimEnd('.') + "%"
         else -> "%.2f".format(java.util.Locale.ROOT, value).trimEnd('0').trimEnd('.') + " " + unit
     }
-    SettingsBlock(divider = divider) {
+    SettingsBlock(divider = divider, modifier = Modifier.settingsSearchAnchor(title)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontSize = 15.sp, color = scheme.onSurface, modifier = Modifier.weight(1f))
             TextButton(onClick = { editing = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),

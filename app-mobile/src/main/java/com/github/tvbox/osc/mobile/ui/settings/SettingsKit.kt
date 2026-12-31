@@ -169,7 +169,7 @@ fun SettingsTopBar(
 @Composable
 fun SettingsTopAction(label: String, onClick: () -> Unit, enabled: Boolean = true, danger: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    TextButton(onClick = onClick, enabled = enabled) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.settingsSearchAnchor(label)) {
         Text(
             label,
             fontSize = 14.sp,
@@ -701,7 +701,7 @@ fun SettingsBlock(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.settingsSearchAnchor(title).fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
             if (title != null) {
                 Text(title, fontSize = 15.sp, color = scheme.onSurface)

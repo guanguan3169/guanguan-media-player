@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui.settings
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -113,6 +114,8 @@ internal fun SettingsScreen(
     var updateRoute by remember { mutableStateOf(AppUpdate.route()) }
     // null 只显示搜索图标，空字符串表示已展开、等待输入
     var searchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    // 搜索展开时返回键先关搜索，不回首页
+    BackHandler(enabled = searchQuery != null && !showDisclaimer && !showClearCache) { searchQuery = null }
 
     fun tryInstallUpdate() {
         val apk = pendingInstallApk ?: return
