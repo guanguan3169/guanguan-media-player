@@ -13,7 +13,10 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.UrlAuth
 import com.orhanobut.hawk.Hawk
 import java.io.File
+import java.io.EOFException
+import java.io.IOException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.net.URLDecoder
@@ -95,7 +98,7 @@ data class LineTestResult(
         get() = when (status) {
             TestStatus.UNTESTED -> ""
             TestStatus.RUNNING -> "测试中…"
-            TestStatus.FAIL -> "✕ " + reason.ifBlank { "失败" }
+            TestStatus.FAIL -> "✕ " + shortReason(reason)
             else -> {
                 val secs = if (elapsedMs >= 0) "%.1fs".format(elapsedMs / 1000.0) else ""
                 when {
@@ -110,6 +113,21 @@ data class LineTestResult(
                 }
             }
         }
+}
+
+/** 小牌只显示中文短原因：英文原文/括号细节不许截断上小牌。 */
+private fun shortReason(reason: String): String {
+    val r = reason.trim()
+    if (r.isBlank()) return "失败"
+    val lower = r.lowercase()
+    return when {
+        "connection abort" in lower || "connection reset" in lower || "broken pipe" in lower -> "连接中断"
+        "unable to resolve host" in lower || "unknownhost" in lower -> "域名解析失败"
+        "timed out" in lower || "timeout" in lower -> "超时"
+        "failed to connect" in lower || "connection refused" in lower -> "连接失败"
+        else -> r.substringBefore("（").substringBefore("(").trim().ifBlank { "失败" }
+            .let { if (it.any { c -> c in '\u4e00'..'\u9fff' } || it.startsWith("HTTP")) it else "连接失败" }
+    }
 }
 
 private data class SiteSpec(
@@ -189,7 +207,7 @@ object ApiTestController {
                             sem.withPermit {
                                 if (gen != generation) return@withPermit
                                 when (tab) {
-                                    0 -> testConfig(line, gen)
+                                    0 -> testConfig(line, activeUrl, gen)
                                     else -> deepTestLine(line, activeUrl, gen, onlyFailed = false)
                                 }
                             }
@@ -228,12 +246,19 @@ object ApiTestController {
 
     // ---- 常规：测配置本身 ----
 
-    private suspend fun testConfig(line: ApiLine, gen: Int) {
+    private suspend fun testConfig(line: ApiLine, activeUrl: String, gen: Int) {
         put(line, LineTestResult(line.url, line.category, TestStatus.RUNNING), gen)
         val started = System.currentTimeMillis()
+        val prevDeep = _results.value[line.url]?.takeIf { it.deepDone }
         val result = try {
-            val cfg = withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
-                ?: throw TestFailure("超时（${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置）")
+            // 当前使用中的接口和深测一样用已加载站列表判定：网址型接口（如摸鱼
+            // http://www.y456y.com）正常切换时靠缓存/已加载配置能用，初步测试再
+            // raw 拉一遍会拿到落地页 HTML 或 504 误报红。
+            val cfg = if (line.url == activeUrl) liveConfig()
+                ?: withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
+                ?: throw TestFailure("超时", "${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置")
+            else withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
+                ?: throw TestFailure("超时", "${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置")
             val elapsed = System.currentTimeMillis() - started
             LineTestResult(
                 url = line.url, category = line.category,
@@ -245,7 +270,14 @@ object ApiTestController {
                 jsCount = cfg.sites.count { it.typeLabel == "JS" },
                 jarCount = cfg.sites.count { it.typeLabel == "JAR" },
                 finishedAt = System.currentTimeMillis(),
-                sites = cfg.sites.map { SiteTestResult(it.key, it.name, it.typeLabel) },
+                // 初步重测不抹掉已有的深测结果（站数对得上时保留小牌的 x/y 站正常）
+                deepTested = prevDeep?.deepTested ?: 0,
+                deepOk = prevDeep?.deepOk ?: 0,
+                deepSlow = prevDeep?.deepSlow ?: 0,
+                deepFail = prevDeep?.deepFail ?: 0,
+                deepDone = prevDeep?.deepDone ?: false,
+                sites = prevDeep?.sites?.takeIf { it.isNotEmpty() }
+                    ?: cfg.sites.map { SiteTestResult(it.key, it.name, it.typeLabel) },
             )
         } catch (e: CancellationException) {
             throw e
@@ -491,8 +523,8 @@ object ApiTestController {
             requestUrl.startsWith("file://") ->
                 readLocalFile(File(Uri.parse(requestUrl).path ?: throw TestFailure("本地路径无法解析")))
             requestUrl.startsWith("/") -> readLocalFile(File(requestUrl.substringBefore('?')))
-            requestUrl.startsWith("http") -> httpGet(requestUrl)
-            else -> httpGet("http://$requestUrl")
+            requestUrl.startsWith("http") -> httpGetConfig(requestUrl)
+            else -> httpGetConfig("http://$requestUrl")
         }
         val json = ApiConfig.FindResult(raw, configKey)
         // 照正常加载路径对齐（ApiConfig.fetchConfigAsync）：clan/file/本地路径先换成本机
@@ -503,7 +535,7 @@ object ApiTestController {
         val clanFixed = if (effectiveUrl != requestUrl) clanContentFix(effectiveUrl, json) else json
         val fixed = fixRelative(effectiveUrl, clanFixed)
         val obj = runCatching { JSONObject(fixed.trim()) }.getOrNull()
-            ?: throw TestFailure("配置不是合法 JSON（可能已加密或地址不对）")
+            ?: throw TestFailure("返回的不是配置", "拉到的内容不是合法 JSON，可能已加密、是落地页或地址不对")
         val urls = obj.optJSONArray("urls")
         if (!obj.has("sites") && urls != null && urls.length() > 0) {
             // 多仓合集：测第一个子接口并注明
@@ -608,10 +640,45 @@ object ApiTestController {
         return file.readText(Charsets.UTF_8)
     }
 
-    private fun httpGet(url: String): String {
-        val httpUrl = HttpUrl.parse(url) ?: throw TestFailure("地址无法解析：${mask(url)}")
+    /**
+     * 拉配置照正常加载路径（ApiConfig.configRequestBuilder）：不带浏览器 UA，
+     * 网址型接口对浏览器 UA 回落地页 HTML、对 okhttp UA 回配置；连接中断/504
+     * 这类瞬时失败重试一次；拉到 HTML 落地页再换浏览器 UA 试一次，
+     * 哪条能通走哪条，不许一条路失败就报红。
+     */
+    private fun httpGetConfig(url: String): String {
+        var lastError: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                val body = httpGet(url, browserUa = false)
+                if (!looksLikeHtml(body)) return body
+                val alt = runCatching { httpGet(url, browserUa = true) }.getOrNull()
+                if (alt != null && !looksLikeHtml(alt)) return alt
+                return body
+            } catch (e: Exception) {
+                lastError = e
+                val retryable = e is IOException ||
+                    (e is TestFailure && Regex("HTTP 50[234]").containsMatchIn(e.message.orEmpty()))
+                if (!retryable || attempt == 1) throw e
+                Thread.sleep(500)
+            }
+        }
+        throw lastError ?: TestFailure("连接失败")
+    }
+
+    private fun looksLikeHtml(body: String): Boolean {
+        val t = body.trimStart().lowercase()
+        return t.startsWith("<!doctype") || t.startsWith("<html")
+    }
+
+    private fun httpGet(url: String, browserUa: Boolean = true): String {
+        val httpUrl = HttpUrl.parse(url) ?: throw TestFailure("地址无法解析", mask(url))
         val builder = Request.Builder().url(httpUrl)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            .header(
+                "User-Agent",
+                if (browserUa) "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+                else "okhttp/3.12.12",
+            )
         val user = httpUrl.username()
         if (user.isNotEmpty()) {
             val u = runCatching { URLDecoder.decode(user, "UTF-8") }.getOrDefault(user)
@@ -624,8 +691,9 @@ object ApiTestController {
                     when {
                         resp.code() == 401 && url.contains("jianguoyun.com") ->
                             "HTTP 401 坚果云认证失败，检查账号和应用密码"
-                        resp.code() == 403 -> "HTTP 403 被拒绝（可能要登录/防盗链）"
+                        resp.code() == 403 -> "HTTP 403 被拒绝"
                         resp.code() == 404 -> "HTTP 404 地址不存在"
+                        resp.code() in 502..504 -> "HTTP ${resp.code()} 服务器没响应"
                         else -> "HTTP ${resp.code()}"
                     },
                 )
@@ -787,15 +855,18 @@ object ApiTestController {
         val msg = cause?.message.orEmpty()
         return mask(
             when (cause) {
-                is UnknownHostException -> "域名解析失败（${cause.message.orEmpty()}）"
-                is SocketTimeoutException -> "超时（连接/读取太久）"
-                is ConnectException -> "连接失败（对方拒绝或不通）"
+                is UnknownHostException -> "域名解析失败"
+                is SocketTimeoutException -> "超时"
+                is SocketException, is EOFException -> "连接中断"
+                is ConnectException -> "连接失败"
                 is SSLException -> "SSL 证书失败"
                 else -> when {
                     msg.contains("源文件不存在") || msg.contains("不存在或无法读取") -> msg
                     msg.contains("空的") -> msg
                     msg.contains("没有可用的") -> msg
-                    msg.isNotBlank() -> msg.take(80)
+                    // 英文原文不许上小牌（会截断成 Software caused conne…），统一中文短原因
+                    msg.isNotBlank() && msg.any { it in '\u4e00'..'\u9fff' } -> msg.take(40)
+                    msg.isNotBlank() -> "连接失败"
                     else -> "失败（${cause?.javaClass?.simpleName ?: "未知"}）"
                 }
             },
