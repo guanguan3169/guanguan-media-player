@@ -543,6 +543,10 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         canReparse = request.origin != null
         if (request.autoplay && previous?.title != request.title) playToken++
         pauseOnPrepared = !request.autoplay
+        if (previous?.title != request.title || previous.url != request.url) {
+            importedSubtitle = null
+            subtitleMediaVersion++
+        }
         title = request.title
         mediaPoster = request.poster.trim()
         singer = request.singer.trim()
@@ -1625,6 +1629,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         segmentResumeAt = if (!adopted.isLive && PlaybackPrefs.resumeProgress) {
             adopted.startPositionMs.coerceAtLeast(0L)
         } else 0L
+        importedSubtitle = null
+        subtitleMediaVersion++
         this.request = adopted
         parseFrom = adopted.parseFrom.trim()
         canReparse = adopted.origin != null
@@ -1782,10 +1788,21 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         updateSubtitleVisibility()
     }
 
-    internal fun selectExternalSubtitle(url: String) {
+    internal var subtitleMediaVersion by mutableIntStateOf(0)
+        private set
+    internal var importedSubtitle by mutableStateOf<ExternalSubtitle?>(null)
+        private set
+
+    internal fun applyImportedSubtitle(name: String, result: com.github.tvbox.osc.subtitle.SubtitleLoadSuccessResult) {
+        selectExternalSubtitle(result.subtitlePath, result)
+        importedSubtitle = ExternalSubtitle(result.subtitlePath, name)
+    }
+
+    internal fun selectExternalSubtitle(url: String, prepared: com.github.tvbox.osc.subtitle.SubtitleLoadSuccessResult? = null) {
         externalSubtitleUrl = url
         subtitleView.text = ""
-        subtitleView.setSubtitlePath(url)
+        if (prepared == null) subtitleView.setSubtitlePath(url)
+        else subtitleView.setPreparedSubtitle(prepared)
         subtitleOn = true
         updateSubtitleVisibility()
     }

@@ -9,7 +9,6 @@ import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.DiagnosticLogger;
-import com.github.tvbox.osc.util.EpgUtil;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
@@ -42,7 +41,6 @@ public class App extends MultiDexApplication {
         onPreferencesReady();
         // OKGo
         OkGoHelper.init(); //台标获取
-        EpgUtil.init();
         // 初始化Web服务器
         ControlManager.init(this);
         //初始化数据库
@@ -63,8 +61,8 @@ public class App extends MultiDexApplication {
     private void initParams() {
         // Hawk
         Hawk.init(this).build();
-        Hawk.put(HawkConfig.DEBUG_OPEN, false);
-        Hawk.put(HawkConfig.PLAYER_IS_LIVE, false);
+        if (!Boolean.FALSE.equals(Hawk.get(HawkConfig.DEBUG_OPEN))) Hawk.put(HawkConfig.DEBUG_OPEN, false);
+        if (!Boolean.FALSE.equals(Hawk.get(HawkConfig.PLAYER_IS_LIVE))) Hawk.put(HawkConfig.PLAYER_IS_LIVE, false);
         if (!Hawk.contains(HawkConfig.PLAY_TYPE)) {
             Hawk.put(HawkConfig.PLAY_TYPE, 2);
         } else if (Hawk.get(HawkConfig.PLAY_TYPE, 2) == 0) {

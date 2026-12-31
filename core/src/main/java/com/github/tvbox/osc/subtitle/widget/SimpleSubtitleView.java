@@ -44,6 +44,7 @@ import android.widget.TextView;
 
 import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.subtitle.DefaultSubtitleEngine;
+import com.github.tvbox.osc.subtitle.SubtitleLoadSuccessResult;
 import com.github.tvbox.osc.subtitle.SubtitleEngine;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
 import com.github.tvbox.osc.util.MD5;
@@ -63,7 +64,7 @@ public class SimpleSubtitleView extends TextView
 
     private static final String EMPTY_TEXT = "";
 
-    private SubtitleEngine mSubtitleEngine;
+    private DefaultSubtitleEngine mSubtitleEngine;
 
     public boolean isInternal = false;
 
@@ -142,6 +143,11 @@ public class SimpleSubtitleView extends TextView
         mSubtitleEngine.setSubtitlePath(path);
     }
 
+    public void setPreparedSubtitle(SubtitleLoadSuccessResult result) {
+        isInternal = false;
+        mSubtitleEngine.setSubtitlePath(result.subtitlePath, result);
+    }
+
     @Override
     public void setSubtitleDelay(Integer mseconds) {
         mSubtitleEngine.setSubtitleDelay(mseconds);
@@ -152,9 +158,7 @@ public class SimpleSubtitleView extends TextView
     }
 
     public void setMergeSameTime(boolean mergeSameTime) {
-        if (mSubtitleEngine instanceof DefaultSubtitleEngine) {
-            ((DefaultSubtitleEngine) mSubtitleEngine).setMergeSameTime(mergeSameTime);
-        }
+        mSubtitleEngine.setMergeSameTime(mergeSameTime);
     }
 
     public void setLyricMode(boolean lyricMode) {

@@ -17,9 +17,11 @@ public class EpgUtil {
     private static JsonObject epgDoc = null;
     private static HashMap<String, JsonObject> epgHashMap = new HashMap<>();
 
-    public static void init() {
-        if(epgDoc != null)
-            return;
+    private static boolean attempted;
+
+    public static synchronized void init() {
+        if (attempted) return;
+        attempted = true;
         try {
             AssetManager assetManager = App.getInstance().getAssets(); //获得assets资源管理器（assets中的文件无法直接访问，可以使用AssetManager访问）
             InputStreamReader inputStreamReader = new InputStreamReader(assetManager.open("epg_data.json"),"UTF-8"); //使用IO流读取json文件内容
@@ -51,6 +53,8 @@ public class EpgUtil {
 
     public static String[] getEpgInfo(String channelName) {
         try {
+            // Only live channel lookups use this index. Avoid parsing it on every app launch.
+            init();
             if(epgHashMap.containsKey(channelName)){
                 JsonObject obj = epgHashMap.get(channelName);
                 return new String[] {

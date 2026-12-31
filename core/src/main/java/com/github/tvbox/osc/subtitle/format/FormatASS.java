@@ -102,6 +102,8 @@ public class FormatASS implements TimedTextFileFormat {
 							lineCounter++;
 							line=br.readLine().trim();
 						}
+						// 没有样式段时，下一行段标题已由上面的循环读出。
+						if (line.equalsIgnoreCase("[Events]")) continue;
 
 					} else if (line.equalsIgnoreCase("[v4 Styles]")
 							|| line.equalsIgnoreCase("[v4 Styles+]")

@@ -250,7 +250,7 @@ public class SubtitleLoader {
         return subtitleLoadSuccessResult;
     }
 
-    private static SubtitleLoadSuccessResult loadFromLocal(final String localSubtitlePath)
+    public static SubtitleLoadSuccessResult loadFromLocal(final String localSubtitlePath)
             throws IOException, FatalParsingException {
         Log.d(TAG, "parseLocal: localSubtitlePath = " + localSubtitlePath);
         File file = new File(localSubtitlePath);
@@ -307,7 +307,7 @@ public class SubtitleLoader {
         InputStream newInputStream = new ReaderInputStream(reader, Charset.defaultCharset());
         if (".srt".equalsIgnoreCase(ext)) {
             return new FormatSRT().parseFile(fileName, newInputStream);
-        } else if (".ass".equalsIgnoreCase(ext)) {
+        } else if (".ass".equalsIgnoreCase(ext) || ".ssa".equalsIgnoreCase(ext)) {
             return new FormatASS().parseFile(fileName, newInputStream);
         } else if (".stl".equalsIgnoreCase(ext)) {
             return new FormatSTL().parseFile(fileName, newInputStream);

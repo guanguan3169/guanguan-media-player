@@ -365,6 +365,7 @@ fun SettingsGroupTitle(
 ) {
     Row(
         modifier
+            .settingsSearchAnchor(title)
             .layoutId(KeepWithNext)
             .fillMaxWidth()
             .padding(start = 6.dp, end = 2.dp, top = 20.dp, bottom = 6.dp)
@@ -538,6 +539,7 @@ fun SettingsRow(
     val valueMaxWidth = (minOf(LocalConfiguration.current.screenWidthDp, 720) * 0.32f).dp.coerceIn(96.dp, 180.dp)
     Row(
         modifier
+            .settingsSearchAnchor(title)
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(start = if (icon != null) 14.dp else 16.dp),

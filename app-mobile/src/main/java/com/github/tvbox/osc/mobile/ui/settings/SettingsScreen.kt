@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -88,6 +89,7 @@ fun SettingsScreen(
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
     onBackupSync: () -> Unit = {},
+    onSearchJump: (SettingsSearchLocation?) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -109,6 +111,8 @@ fun SettingsScreen(
     var pendingInstallApk by remember { mutableStateOf<File?>(null) }
     var showInstallPermission by remember { mutableStateOf(false) }
     var updateRoute by remember { mutableStateOf(AppUpdate.route()) }
+    // null 只显示搜索图标，空字符串表示已展开、等待输入
+    var searchQuery by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun tryInstallUpdate() {
         val apk = pendingInstallApk ?: return
@@ -200,29 +204,68 @@ fun SettingsScreen(
     val twoColumns = layout.widthDp >= 720
     val settingsScroll = rememberScrollState()
     com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(settingsScroll)
+    val bottomClearance = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(
+        132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+    )
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .tabContentPadding()
-            .verticalScroll(settingsScroll)
-            .padding(
-                start = 16.dp,
-                top = 8.dp,
-                end = 16.dp,
-                bottom = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(
-                    132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                ),
-            )
             .then(if (twoColumns) Modifier else Modifier.readableWidth()),
     ) {
-        Text(
-            "设置",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-            modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+        SettingsSearchHeader(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onClose = { searchQuery = null },
         )
+        val query = searchQuery.orEmpty()
+        if (query.isNotBlank()) {
+            // 按需构建搜索索引：没搜时不建（上游 77923d47 的做法）
+            val searchEntries = remember(extensionEntries) {
+                buildSettingsSearchEntries(
+                    extensionEntries = extensionEntries,
+                    jump = { anchor, open ->
+                        onSearchJump(anchor?.let { SettingsSearchLocation(it) })
+                        open()
+                    },
+                    onEditApi = onEditApi,
+                    onLiveConfig = onLiveConfig,
+                    onParseConfig = onParseConfig,
+                    onShortDramaSources = onShortDramaSources,
+                    onPlaybackSetting = onPlaybackSetting,
+                    onDanmakuStyleSetting = onDanmakuStyleSetting,
+                    onThemeSetting = onThemeSetting,
+                    onNavigationSetting = onNavigationSetting,
+                    onWallpaperSetting = onWallpaperSetting,
+                    onBackupSync = onBackupSync,
+                    onExtensionEntry = onExtensionEntry,
+                    onCheckUpdate = { checkUpdate() },
+                    onUpdateRoute = {
+                        updateRoute = if (updateRoute == UpdateRoute.MIRROR) UpdateRoute.DIRECT else UpdateRoute.MIRROR
+                        AppUpdate.setRoute(updateRoute)
+                        Toast.makeText(context, "更新线路：${updateRoute.label}，失败自动换另一条", Toast.LENGTH_SHORT).show()
+                    },
+                    onChangelog = onChangelog,
+                    onDisclaimer = { showDisclaimer = true },
+                    onAbout = onAbout,
+                    onClearCache = { if (!clearingCache) showClearCache = true },
+                )
+            }
+            SettingsSearchResults(
+                query = query,
+                entries = searchEntries,
+                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                bottomPadding = bottomClearance,
+            )
+            return@Column
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(settingsScroll)
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomClearance),
+        ) {
 
         val contentGroups: @Composable () -> Unit = {
             SettingsGroup("内容源") {
@@ -338,6 +381,7 @@ fun SettingsScreen(
             contentGroups()
             otherGroups()
             tailGroups()
+        }
         }
     }
 

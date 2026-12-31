@@ -262,6 +262,11 @@ fun MobileRoot() {
     val navigationConfig = LocalThemeConfig.current.navigation
 
     var page by remember { mutableStateOf(Page.Tabs) }
+    // 设置搜索跳转定位：子页靠它滚动到条目并高亮，回设置首页后清掉
+    var settingsSearchLocation by remember {
+        mutableStateOf<com.github.tvbox.osc.mobile.ui.settings.SettingsSearchLocation?>(null)
+    }
+    LaunchedEffect(page) { if (page == Page.Tabs) settingsSearchLocation = null }
     // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
     // 页面用 when(page) 手写栈，返回上一级时 composable 会离开组合再重建，
     // 没有这个 holder 的话上一页的 rememberLazyListState / rememberScrollState 全部丢失、回到顶部。
@@ -937,6 +942,7 @@ fun MobileRoot() {
 
     androidx.compose.runtime.CompositionLocalProvider(
         com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator provides extensionNavigator,
+        com.github.tvbox.osc.mobile.ui.settings.LocalSettingsSearchLocation provides settingsSearchLocation,
     ) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -1138,6 +1144,7 @@ fun MobileRoot() {
                             )
 
                             Tab.Settings -> SettingsScreen(
+                                onSearchJump = { settingsSearchLocation = it },
                                 onBackupSync = { navForward = true; page = Page.BackupSync },
                                 onCacheCleared = {
                                     // 爬虫包清掉后按新接口重新拉一遍，不然首页还是旧数据
