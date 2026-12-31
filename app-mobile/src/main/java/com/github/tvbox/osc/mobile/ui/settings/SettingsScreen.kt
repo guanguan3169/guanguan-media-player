@@ -74,7 +74,7 @@ import kotlinx.coroutines.withContext
 
 /** 设置页：大标题 + 分组列表（内容源 / 播放 / 个性化 / 服务与存储 / 其他） */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     onEditApi: () -> Unit,
     onLiveConfig: () -> Unit = {},
     onParseConfig: () -> Unit = {},
