@@ -36,7 +36,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Credentials
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -574,28 +574,28 @@ object ApiTestController {
     }
 
     private fun httpGet(url: String): String {
-        val httpUrl = url.toHttpUrlOrNull() ?: throw TestFailure("地址无法解析：${mask(url)}")
+        val httpUrl = HttpUrl.parse(url) ?: throw TestFailure("地址无法解析：${mask(url)}")
         val builder = Request.Builder().url(httpUrl)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-        val user = httpUrl.username
+        val user = httpUrl.username()
         if (user.isNotEmpty()) {
             val u = runCatching { URLDecoder.decode(user, "UTF-8") }.getOrDefault(user)
-            val p = runCatching { URLDecoder.decode(httpUrl.password, "UTF-8") }.getOrDefault(httpUrl.password)
+            val p = runCatching { URLDecoder.decode(httpUrl.password(), "UTF-8") }.getOrDefault(httpUrl.password())
             builder.header("Authorization", Credentials.basic(u, p))
         }
         http.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
+            if (!resp.isSuccessful()) {
                 throw TestFailure(
                     when {
-                        resp.code == 401 && url.contains("jianguoyun.com") ->
+                        resp.code() == 401 && url.contains("jianguoyun.com") ->
                             "HTTP 401 坚果云认证失败，检查账号和应用密码"
-                        resp.code == 403 -> "HTTP 403 被拒绝（可能要登录/防盗链）"
-                        resp.code == 404 -> "HTTP 404 地址不存在"
-                        else -> "HTTP ${resp.code}"
+                        resp.code() == 403 -> "HTTP 403 被拒绝（可能要登录/防盗链）"
+                        resp.code() == 404 -> "HTTP 404 地址不存在"
+                        else -> "HTTP ${resp.code()}"
                     },
                 )
             }
-            return resp.body?.string() ?: throw TestFailure("返回空内容")
+            return resp.body()?.string() ?: throw TestFailure("返回空内容")
         }
     }
 
@@ -631,7 +631,7 @@ object ApiTestController {
         if (value.isBlank()) return value
         if (!value.startsWith("./") && !value.startsWith("../")) return value
         val base = httpBaseOf(configUrl) ?: return value
-        val baseUrl = base.toHttpUrlOrNull() ?: return value
+        val baseUrl = HttpUrl.parse(base) ?: return value
         return baseUrl.resolve(value)?.toString() ?: value
     }
 
