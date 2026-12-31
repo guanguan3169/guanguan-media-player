@@ -2203,6 +2203,7 @@ public class SourceViewModel extends ViewModel {
             AbsJson absJson = gson.fromJson(json, new TypeToken<AbsJson>() {
             }.getType());
             AbsXml data = absJson.toAbsXml();
+            if (result == detailFallbackSearchResult && absJson.list == null) data.searchFailed = true;
             absXml(data, sourceKey, searchToken);
             trace("parse", ApiConfig.get().getSource(sourceKey), "JSON解析结果", summarizeXml(data));
             if (searchResult == result) {
@@ -2272,6 +2273,7 @@ public class SourceViewModel extends ViewModel {
 
     private void postEmptySearchResult(MutableLiveData<AbsXml> result, String sourceKey, String searchToken) {
         AbsXml data = new AbsXml();
+        data.searchFailed = true;
         data.sourceKey = sourceKey;
         data.searchToken = searchToken;
         if (searchResult == result) {

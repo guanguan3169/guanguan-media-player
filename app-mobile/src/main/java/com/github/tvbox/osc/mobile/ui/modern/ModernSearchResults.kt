@@ -41,6 +41,7 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.data.health.SourceHealthStore
 
 /** 左栏站源 + 右侧结果（竖屏，横屏选了左右布局时同样） */
 @Composable
@@ -132,7 +133,7 @@ private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: S
                 Text(" 搜索中", color = palette.tertiary, fontSize = 11.sp)
             }
             count > 0 -> Text(
-                "$count 个结果",
+                "$count 个结果" + (if (isAll) "" else SourceHealthStore.badgeOf(key)?.let { " · $it" }.orEmpty()),
                 color = if (selected) palette.accent.copy(alpha = 0.8f) else palette.tertiary,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 2.dp),
@@ -161,7 +162,7 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
         state.resultViewMode == 1 -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp)) {
             items(items.size) { index ->
                 val item = items[index]
-                ResultRow(item, showSource = isAll) { onOpenItem(item) }
+                ResultRow(item, showSource = isAll, summary = if (isAll) state.aggregatedGroups.getOrNull(index)?.summary else null) { onOpenItem(item) }
             }
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -179,7 +180,8 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
             ) {
                 items(items.size) { index ->
                     val item = items[index]
-                    ModernPosterCard(item, caption = if (isAll) sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
+                    val summary = if (isAll) state.aggregatedGroups.getOrNull(index)?.summary else null
+                    ModernPosterCard(item, caption = if (isAll) summary?.ifBlank { null } ?: sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
                 }
             }
         }
@@ -187,7 +189,7 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
 }
 
 @Composable
-private fun ResultRow(item: VodItem, showSource: Boolean, onClick: () -> Unit) {
+private fun ResultRow(item: VodItem, showSource: Boolean, summary: String? = null, onClick: () -> Unit) {
     val palette = modernPalette()
     Row(
         Modifier
@@ -204,7 +206,7 @@ private fun ResultRow(item: VodItem, showSource: Boolean, onClick: () -> Unit) {
         Column(Modifier.weight(1f).heightIn(min = 88.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text(stripTags(item.name), color = palette.label, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val meta = listOfNotNull(modernMeta(item).ifBlank { null }, if (showSource) sourceName(item) else null).joinToString(" · ")
+                val meta = listOfNotNull(modernMeta(item).ifBlank { null }, summary?.ifBlank { null }, if (showSource) sourceName(item) else null).joinToString(" · ")
                 if (meta.isNotBlank()) Text(meta, color = palette.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
             if (item.note.isNotBlank()) AccentPill(stripTags(item.note), Modifier.padding(top = 6.dp))

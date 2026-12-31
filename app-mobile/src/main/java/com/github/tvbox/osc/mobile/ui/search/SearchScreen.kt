@@ -118,6 +118,7 @@ import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.TrendingItem
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.data.health.SourceHealthStore
 import com.github.tvbox.osc.mobile.data.visibleSources
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.orhanobut.hawk.Hawk
@@ -1251,7 +1252,7 @@ private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modi
                     }
                     if (count > 0) {
                         Text(
-                            "$count 个结果",
+                            "$count 个结果" + (if (isAll) "" else SourceHealthStore.badgeOf(key)?.let { " · $it" }.orEmpty()),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.7f) else scheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = if (isAll) 32.dp else 28.dp, bottom = 10.dp),
@@ -1308,7 +1309,7 @@ private fun ResultsContent(
         ) {
             items(items.size) { index ->
                 val item = items[index]
-                ResultListCard(item, onOpen = { onOpenItem(item) })
+                ResultListCard(item, summary = if (isAll) state.aggregatedGroups.getOrNull(index)?.summary else null, onOpen = { onOpenItem(item) })
             }
         }
         else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1330,7 +1331,7 @@ private fun ResultsContent(
             ) {
                 items(items.size) { index ->
                     val item = items[index]
-                    ResultGridCard(item, onOpen = { onOpenItem(item) })
+                    ResultGridCard(item, summary = if (isAll) state.aggregatedGroups.getOrNull(index)?.summary else null, onOpen = { onOpenItem(item) })
                 }
             }
         }
@@ -1341,6 +1342,7 @@ private fun ResultsContent(
 @Composable
 private fun ResultGridCard(
     item: VodItem,
+    summary: String? = null,
     onOpen: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1433,6 +1435,15 @@ private fun ResultGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!summary.isNullOrBlank()) {
+                    Text(
+                        summary,
+                        fontSize = 11.sp,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -1442,6 +1453,7 @@ private fun ResultGridCard(
 @Composable
 private fun ResultListCard(
     item: VodItem,
+    summary: String? = null,
     onOpen: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1502,9 +1514,13 @@ private fun ResultListCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.year > 0) {
+                val meta = listOfNotNull(
+                    item.year.takeIf { it > 0 }?.toString(),
+                    summary?.ifBlank { null },
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text("${item.year}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (item.note.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))

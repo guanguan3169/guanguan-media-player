@@ -52,8 +52,10 @@ object MobileActionHandler {
 
     private val actionApis = setOf("csp_Introduce", "csp_Config", "csp_Push")
 
+    internal fun isActionApi(api: String?) = api in actionApis
+
     fun isActionItem(item: VodItem, source: SourceBean?): Boolean =
-        !item.action.isNullOrBlank() || item.tag == "action" || source?.api in actionApis
+        !item.action.isNullOrBlank() || item.tag == "action" || isActionApi(source?.api)
 
     fun handle(
         item: VodItem,

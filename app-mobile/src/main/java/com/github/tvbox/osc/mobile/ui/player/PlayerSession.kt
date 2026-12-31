@@ -125,10 +125,28 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private val main = Handler(Looper.getMainLooper())
     private val watchTimer = PlaybackWatchTimer()
     private var watchTimeActive = false
+    private val fallbackTimer = FallbackTimer()
+    private var playbackStarted = false
     private val ticker = object : Runnable {
         override fun run() {
             updateWatchTime()
             syncProgress()
+            // 自动换源：位置不动且持续准备/缓冲超过等待时长，交给详情页换线路/换源
+            val req = request
+            if (req != null && req.autoplay && !req.isLive && onPlaybackError != null &&
+                (playState == VideoView.STATE_PREPARING || playState == VideoView.STATE_BUFFERING) &&
+                PlaybackPrefs.autoFallback
+            ) {
+                if (fallbackTimer.expired(
+                        android.os.SystemClock.elapsedRealtime(), position, playbackStarted,
+                        PlaybackPrefs.fallbackWait,
+                    )
+                ) {
+                    onPlaybackError?.invoke(req, position.takeIf { it > 0 } ?: req.startPositionMs)
+                }
+            } else {
+                fallbackTimer.reset()
+            }
             // 会话还在（未结束/未出错）就持续轮询，不依赖 playing，防止状态卡死
             val alive = playState != VideoView.STATE_IDLE &&
                 playState != VideoView.STATE_ERROR &&
@@ -167,13 +185,21 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     var message by mutableStateOf("")
         private set
 
-    /** 出错后过一会儿还在错才提示：本地代理冷启动那次失败通常会被播放器自己重试掉 */
+    private var errorPosition = 0L
+    /** 出错后过一会儿还在错才处理：本地代理冷启动那次失败通常会被播放器自己重试掉 */
     private val errorWatchdog = Runnable {
         if (videoView.currentPlayState == VideoView.STATE_ERROR) {
             // A failed signed live URL must be resolved again, not opened in a loop.
             if (request?.isLive == true && !liveRecoveryAttempted) {
                 liveRecoveryAttempted = true
                 if (refreshLivePlayback()) return@Runnable
+            }
+            // 点播失败：先交给详情页自动换线路/换站源续播，接手成功就不弹错误
+            val failed = request
+            if (failed != null && !failed.isLive &&
+                onPlaybackError?.invoke(failed, errorPosition) == true
+            ) {
+                return@Runnable
             }
             message = PLAYBACK_ERROR_HINT
         }
@@ -309,6 +335,12 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     /** 集成功进入 PREPARED 后回调，用于清零线路预载退避计数。 */
     var onEpisodePlaybackReady: (() -> Unit)? = null
 
+    /**
+     * 点播失败且确认不是瞬时错误后回调（失败请求 + 失败位置毫秒）；
+     * 返回 true 表示详情页已接手自动换源，播放器不再弹错误提示。
+     */
+    var onPlaybackError: ((PlayRequest, Long) -> Boolean)? = null
+
     /** 获取当前下一集预载实时状态，供「播放信息」展示。 */
     var preloadStatusProvider: (() -> String)? = null
 
@@ -437,7 +469,13 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 // 这里用底层真实状态兜底，否则拖动快进后播放按钮会永远停在暂停
                 playing = state == VideoView.STATE_PLAYING ||
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
-                if (playing) history?.start()
+                if (playing) {
+                    playbackStarted = true
+                    history?.start()
+                }
+                if (state != VideoView.STATE_PREPARING && state != VideoView.STATE_BUFFERING) {
+                    fallbackTimer.reset()
+                }
                 when (state) {
                     VideoView.STATE_PREPARED -> {
                         preloadPreparedOnce = true
@@ -455,6 +493,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                     }
                     VideoView.STATE_ERROR -> {
                         val activeReq = request
+                        errorPosition = videoView.currentPosition.takeIf { it > 0 }
+                            ?: position.takeIf { it > 0 }
+                            ?: activeReq?.startPositionMs ?: 0L
                         if (activeReq != null && activeReq.fromPreload && !preloadPreparedOnce && !preloadRecoveryAttempted) {
                             preloadRecoveryAttempted = true
                             message = ""
@@ -535,9 +576,11 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         adoptedSeamlessToken = null
         resetSegments()
         manualSeekPosition = -1L
-        segmentResumeAt = if (!request.isLive && PlaybackPrefs.resumeProgress) {
+        segmentResumeAt = if (!request.isLive && (request.recoveringPlayback || PlaybackPrefs.resumeProgress)) {
             request.startPositionMs.coerceAtLeast(0L)
         } else 0L
+        fallbackTimer.reset()
+        playbackStarted = false
         this.request = request
         parseFrom = request.parseFrom.trim()
         canReparse = request.origin != null
@@ -562,7 +605,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         // 续播定位（历史/收藏点进来）：Room 记录的 playPosition 作为起播位置。
         // 尊重「记忆播放进度」开关；与 doikki 的 URL 缓存 getSavedProgress 互相兜底，
         // PREPARED 时统一 seek（缓存丢了这个仍生效）。切画质分支会再覆盖成当前进度。
-        resumePosition = if (!request.isLive && PlaybackPrefs.resumeProgress) {
+        resumePosition = if (!request.isLive && (request.recoveringPlayback || PlaybackPrefs.resumeProgress)) {
             request.startPositionMs.coerceAtLeast(0L)
         } else {
             0L
@@ -1629,6 +1672,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         segmentResumeAt = if (!adopted.isLive && PlaybackPrefs.resumeProgress) {
             adopted.startPositionMs.coerceAtLeast(0L)
         } else 0L
+        fallbackTimer.reset()
+        playbackStarted = true
         importedSubtitle = null
         subtitleMediaVersion++
         this.request = adopted
@@ -1718,6 +1763,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
 
     fun release() {
+        onPlaybackError = null
         onRefreshLive = null
         onPreloadTick = null
         onSeamlessAdopted = null

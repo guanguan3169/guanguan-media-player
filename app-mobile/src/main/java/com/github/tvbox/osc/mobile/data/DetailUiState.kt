@@ -171,6 +171,8 @@ data class PlayRequest(
     val preloadHitSummary: String = "",
     /** 非空表示 Media3 播放器已无缝过渡到该集，DetailScreen 监听到后不再重复调用 session.play()。 */
     val adoptedSeamlessToken: String? = null,
+    /** 自动换源续播：同一次播放切换失败线路，续播位置不受「记忆播放进度」开关影响。 */
+    val recoveringPlayback: Boolean = false,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
 )
 
@@ -228,6 +230,8 @@ enum class EpisodeDisplayMode(val label: String) {
 /** 详情页状态 */
 data class DetailUiState(
     val phase: LoadPhase = LoadPhase.Loading,
+    /** 自动换源正在跨站源查找同名影片 */
+    val searchingFallback: Boolean = false,
     val message: String = "",
     val info: DetailInfo? = null,
     val sources: List<PlaySource> = emptyList(),

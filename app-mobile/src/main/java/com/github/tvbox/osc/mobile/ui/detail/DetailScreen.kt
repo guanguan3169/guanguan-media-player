@@ -224,6 +224,8 @@ fun DetailScreen(
     onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
+    onCancelFallback: () -> Unit = {},
+    onPlaybackError: (PlayRequest, Long) -> Boolean = { _, _ -> false },
     onRefreshLive: (PlayRequest) -> Boolean = { false },
     onPreloadProgress: (android.content.Context, com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot) -> Unit = { _, _ -> },
     onAttachSeamlessDriver: (com.github.tvbox.osc.mobile.data.SeamlessQueueDriver?) -> Unit = {},
@@ -321,6 +323,7 @@ fun DetailScreen(
     val session = remember(context) { PlayerSession(context) }
     val currentState by rememberUpdatedState(state)
     val currentOnPlay by rememberUpdatedState(onPlay)
+    val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
     val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
     val currentOnPreloadProgress by rememberUpdatedState(onPreloadProgress)
     val currentOnAttachSeamlessDriver by rememberUpdatedState(onAttachSeamlessDriver)
@@ -417,6 +420,7 @@ fun DetailScreen(
         }
     }
     SideEffect {
+        session.onPlaybackError = { req, pos -> currentOnPlaybackError(req, pos) }
         session.onRefreshLive = { active -> currentOnRefreshLive(active) }
         session.onPreloadTick = { snap -> currentOnPreloadProgress(context, snap) }
         session.onSeamlessAdopted = { token -> currentOnAdoptSeamless(context, token) }
@@ -437,6 +441,16 @@ fun DetailScreen(
         if (fullscreen) fullscreen = false else onBack()
     }
 
+    if (state.searchingFallback) {
+        androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) {
+            androidx.compose.material3.Snackbar(
+                modifier = Modifier.padding(16.dp),
+                action = {
+                    androidx.compose.material3.TextButton(onClick = onCancelFallback) { Text("取消") }
+                },
+            ) { Text("播放失败，正在查找其他站源") }
+        }
+    }
     LaunchedEffect(state.message) {
         if (state.message.isNotBlank()) {
             Toast.makeText(context, state.message, Toast.LENGTH_SHORT).show()

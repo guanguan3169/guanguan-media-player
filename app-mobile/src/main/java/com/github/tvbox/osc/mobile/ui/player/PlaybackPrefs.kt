@@ -19,6 +19,8 @@ object PlaybackPrefs {
     private const val KEY_NOISY_PAUSE = "mobile_noisy_pause"
     private const val KEY_AUTO_PLAY = "mobile_auto_play"
     private const val KEY_PLAYER_BG = "mobile_player_bg"
+    private const val KEY_AUTO_FALLBACK = "mobile_auto_fallback"
+    private const val KEY_FALLBACK_WAIT = "mobile_fallback_wait"
     private const val KEY_AUTO_NEXT = "mobile_auto_next"
     private const val KEY_NEXT_PRELOAD = "mobile_next_preload"
     private const val KEY_NEXT_PRECACHE = "mobile_next_precache"
@@ -145,6 +147,18 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_PLAYER_BG, true)
         set(value) { Hawk.put(KEY_PLAYER_BG, value) }
 
+    /** 播放失败自动换源续播（上游默认关，手动开启） */
+    var autoFallback: Boolean
+        get() = Hawk.get(KEY_AUTO_FALLBACK, false)
+        set(value) { Hawk.put(KEY_AUTO_FALLBACK, value) }
+
+    internal var fallbackWait: FallbackWait
+        get() {
+            val stored = Hawk.get(KEY_FALLBACK_WAIT, FallbackWait.DEFAULT.name)
+            return FallbackWait.entries.firstOrNull { it.name == stored } ?: FallbackWait.DEFAULT
+        }
+        set(value) { Hawk.put(KEY_FALLBACK_WAIT, value.name) }
+
     var autoNext: Boolean
         get() = Hawk.get(KEY_AUTO_NEXT, true)
         set(value) { Hawk.put(KEY_AUTO_NEXT, value) }
@@ -239,7 +253,7 @@ object PlaybackPrefs {
         listOf(
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
-            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT,
+            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT, KEY_AUTO_FALLBACK, KEY_FALLBACK_WAIT,
             KEY_NEXT_PRELOAD, KEY_NEXT_PRECACHE, KEY_NEXT_PRECACHE_WIFI_ONLY,
             KEY_NEXT_PRECACHE_LEVEL, KEY_NEXT_SEAMLESS,
             KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,

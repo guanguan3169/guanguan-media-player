@@ -13,6 +13,7 @@ import java.io.Serializable;
 public class AbsXml implements Serializable {
     public String sourceKey;
     public String searchToken;
+    public transient boolean searchFailed;
 
     @XStreamAlias("list")
     public Movie movie;
