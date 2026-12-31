@@ -279,7 +279,9 @@ private fun SiteTestRow(
                 when (site.status) {
                     TestStatus.UNTESTED -> "未测"
                     TestStatus.RUNNING -> "测试中"
-                    TestStatus.FAIL -> site.reason.ifBlank { "失败" }
+                    // 行内只放短原因（括号前），完整原因在展开详情里，免得被截断成「…（homeConte…」
+                    TestStatus.FAIL -> site.reason.substringBefore("（").substringBefore("(")
+                        .ifBlank { "失败" }
                     else -> "%.1fs".format(site.elapsedMs / 1000.0) +
                         if (site.status == TestStatus.SLOW) " 慢" else ""
                 },
@@ -304,8 +306,10 @@ private fun SiteTestRow(
                         },
                     )
                     if (site.elapsedMs >= 0) append(" · 耗时 ${"%.1f".format(site.elapsedMs / 1000.0)} 秒")
-                    if (site.detail.isNotBlank()) append("\n首页：${site.detail}")
                     if (site.reason.isNotBlank()) append("\n原因：${site.reason}")
+                    if (site.detail.isNotBlank()) {
+                        append(if (site.status == TestStatus.FAIL) "\n详情：${site.detail}" else "\n首页：${site.detail}")
+                    }
                 },
                 fontSize = 12.5.sp, color = scheme.onSurfaceVariant,
             )

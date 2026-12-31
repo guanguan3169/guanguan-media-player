@@ -2,8 +2,10 @@ package com.github.tvbox.osc.mobile.data.apitest
 
 import android.net.Uri
 import android.os.Environment
+import com.github.catvod.crawler.SpiderNull
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.SourceBean
+import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.util.DirectScriptConfig
@@ -131,7 +133,8 @@ private data class SiteSpec(
     val isSpider: Boolean get() = type == 3 || api.startsWith("/spider/")
 }
 
-private class TestFailure(message: String) : Exception(message)
+/** message 是行内短原因（不许截断），detail 是展开详情里的完整说明。 */
+private class TestFailure(message: String, val detail: String = "") : Exception(message)
 
 object ApiTestController {
     private const val STORE_KEY = "apiTestResults:v1"
@@ -267,8 +270,14 @@ object ApiTestController {
         )
         val started = System.currentTimeMillis()
         val cfg = try {
-            withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
-                ?: throw TestFailure("超时（${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置）")
+            // 当前使用中的接口：直接用已加载的站列表测，和首页打开是同一份
+            // （api/ext/jar 已被正常加载路径解析好）。1.15 深测自己重拉配置重组
+            // SourceBean，本地包 ./ 相对路径没解析，spider 全加载不起来误报无数据。
+            if (line.url == activeUrl) liveConfig()
+                ?: withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
+                ?: throw TestFailure("超时", "${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置")
+            else withTimeoutOrNull(CONFIG_TIMEOUT_MS) { fetchSites(line) }
+                ?: throw TestFailure("超时", "${CONFIG_TIMEOUT_MS / 1000} 秒没拉下配置")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -364,20 +373,20 @@ object ApiTestController {
                     spec.type == 4 -> httpHome(spec, t4 = true)
                     else -> httpHome(spec, t4 = false)
                 }
-            } ?: return done(TestStatus.FAIL, "超时（${SITE_TIMEOUT_MS / 1000} 秒首页没出数据）")
+            } ?: return done(TestStatus.FAIL, "超时 ${SITE_TIMEOUT_MS / 1000} 秒", "首页 ${SITE_TIMEOUT_MS / 1000} 秒没出数据")
             val elapsed = System.currentTimeMillis() - started
             if (elapsed > SLOW_MS) done(TestStatus.SLOW, "慢（${"%.1f".format(elapsed / 1000.0)} 秒）", detail)
             else done(TestStatus.OK, "", detail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            done(TestStatus.FAIL, describe(e))
+            done(TestStatus.FAIL, describe(e), (e as? TestFailure)?.detail.orEmpty())
         }
     }
 
     private fun spiderHome(spec: SiteSpec, configSpiderJar: String, isActiveLine: Boolean): String {
         if (spec.api.startsWith("/spider/") && !isActiveLine) {
-            throw TestFailure("Node 站需切换到该接口后深测（测试不切换当前接口）")
+            throw TestFailure("需切换后深测", "Node 站需切换到该接口后深测（测试不切换当前接口）")
         }
         val bean = SourceBean().apply {
             // 非当前接口用测试专用 key：不销毁/不覆盖正在用的同名 spider
@@ -389,14 +398,21 @@ object ApiTestController {
             setJar(spec.jar.ifBlank { configSpiderJar })
         }
         val spider = ApiConfig.get().getCSP(bean)
+        // loader 没把 spider 加载起来时回 SpiderNull，homeContent 恒空——这是加载失败，
+        // 不能报成站本身无数据（1.15 本地包相对路径没解析就是这么全误报的）
+        if (spider is SpiderNull) {
+            throw TestFailure("源加载失败", "spider 没加载起来，检查 api/jar 路径：${mask(spec.api)}")
+        }
         val json = spider.homeContent(true)
-        if (json.isNullOrBlank() || json.trim() == "{}") throw TestFailure("首页无数据（homeContent 返回空）")
+        if (json.isNullOrBlank() || json.trim() == "{}") {
+            throw TestFailure("首页无数据", "homeContent 返回空")
+        }
         return summarizeHome(json)
     }
 
     private fun httpHome(spec: SiteSpec, t4: Boolean): String {
         val base = spec.api.trim()
-        if (!base.startsWith("http")) throw TestFailure("站地址不是 http，无法直测：${mask(base)}")
+        if (!base.startsWith("http")) throw TestFailure("地址无法直测", "站地址不是 http：${mask(base)}")
         val url = if (t4) {
             val sep = if (base.contains('?')) "&" else "?"
             val ext = spec.ext.takeIf { it.isNotBlank() }
@@ -404,7 +420,7 @@ object ApiTestController {
             "$base${sep}filter=true$ext"
         } else base
         val body = httpGet(url)
-        if (body.isBlank()) throw TestFailure("首页无数据（返回空）")
+        if (body.isBlank()) throw TestFailure("首页无数据", "接口返回空")
         return summarizeHome(body)
     }
 
@@ -413,10 +429,10 @@ object ApiTestController {
         val text = body.trim()
         if (text.startsWith("{")) {
             val obj = runCatching { JSONObject(text) }.getOrNull()
-                ?: throw TestFailure("首页返回不是合法 JSON")
+                ?: throw TestFailure("返回不合法", "首页返回不是合法 JSON")
             val classes = obj.optJSONArray("class")?.length() ?: 0
             val list = obj.optJSONArray("list")?.length() ?: 0
-            if (classes == 0 && list == 0) throw TestFailure("首页无数据（无分类无推荐）")
+            if (classes == 0 && list == 0) throw TestFailure("首页无数据", "无分类无推荐")
             return buildList {
                 if (classes > 0) add("$classes 个分类")
                 if (list > 0) add("$list 条推荐")
@@ -425,7 +441,7 @@ object ApiTestController {
         // CMS XML
         val classes = Regex("<ty\\s").findAll(text).count()
         val videos = Regex("<video>").findAll(text).count()
-        if (classes == 0 && videos == 0) throw TestFailure("首页无数据（无分类无推荐）")
+        if (classes == 0 && videos == 0) throw TestFailure("首页无数据", "无分类无推荐")
         return buildList {
             if (classes > 0) add("$classes 个分类")
             if (videos > 0) add("$videos 条推荐")
@@ -439,6 +455,19 @@ object ApiTestController {
         val spiderJar: String = "",
         val note: String = "",
     )
+
+    /** 当前接口已加载的站列表（正常路径解析后的 api/ext/jar），没有就返回 null 走重拉。 */
+    private fun liveConfig(): FetchedConfig? {
+        val beans = runCatching { ApiConfig.get().sourceBeanList }.getOrNull().orEmpty()
+        if (beans.isEmpty()) return null
+        return FetchedConfig(
+            sites = beans.map {
+                SiteSpec(it.key, it.name, it.type, it.api, it.ext, it.jar, it.hide)
+            },
+            spiderJar = runCatching { ApiConfig.get().spider }.getOrDefault(""),
+            note = "当前使用中，按已加载站列表测",
+        )
+    }
 
     private fun fetchSites(line: ApiLine, depth: Int = 0): FetchedConfig {
         val url = line.url.trim()
@@ -466,7 +495,13 @@ object ApiTestController {
             else -> httpGet("http://$requestUrl")
         }
         val json = ApiConfig.FindResult(raw, configKey)
-        val fixed = fixRelative(url, json)
+        // 照正常加载路径对齐（ApiConfig.fetchConfigAsync）：clan/file/本地路径先换成本机
+        // 服务地址，内容里的 clan://localhost/、file:// 一并改写，再解析 ./ ../ 相对路径。
+        // 1.15 只对 http 配置解析相对路径，本地包的 ./py、./jar/vox.jar 原样喂给 loader，
+        // spider 加载不起来返回空，深测全误报「首页无数据」且耗时 0.0 秒。
+        val effectiveUrl = effectiveConfigUrl(requestUrl)
+        val clanFixed = if (effectiveUrl != requestUrl) clanContentFix(effectiveUrl, json) else json
+        val fixed = fixRelative(effectiveUrl, clanFixed)
         val obj = runCatching { JSONObject(fixed.trim()) }.getOrNull()
             ?: throw TestFailure("配置不是合法 JSON（可能已加密或地址不对）")
         val urls = obj.optJSONArray("urls")
@@ -478,7 +513,7 @@ object ApiTestController {
             val sub = fetchSites(ApiLine(line.name, first, line.raw), depth + 1)
             return sub.copy(note = "多仓合集 ${urls.length()} 个子接口，测的是第一个")
         }
-        return parseSites(fixed, url)
+        return parseSites(fixed, effectiveUrl)
     }
 
     private fun parseSites(json: String, configUrl: String): FetchedConfig {
@@ -604,6 +639,38 @@ object ApiTestController {
         if (!url.contains(pk)) return url to null
         val parts = url.split(pk, limit = 2)
         return parts[0] to parts.getOrNull(1)
+    }
+
+    /**
+     * 配置地址换成正常加载路径实际用的地址（照 ApiConfig.clanToAddress）：
+     * clan://localhost/X、file://X、/本地路径 -> 本机服务 http://127.0.0.1:端口/file/X；
+     * clan://host/X -> http://host/file/X；http 原样。
+     */
+    private fun effectiveConfigUrl(requestUrl: String): String {
+        val localBase = runCatching { ControlManager.get().getAddress(true) }
+            .getOrNull().orEmpty().let { if (it.isBlank() || it.endsWith("/")) it else "$it/" }
+        return when {
+            requestUrl.startsWith("clan://localhost/") && localBase.isNotBlank() ->
+                localBase + "file/" + requestUrl.removePrefix("clan://localhost/")
+            requestUrl.startsWith("file://") && localBase.isNotBlank() ->
+                // 照正常路径 file:// 先换 clan://localhost/ 再换本机服务地址（file//storage 双斜杠是原样）
+                localBase + "file/" + requestUrl.removePrefix("file://")
+            requestUrl.startsWith("/") && localBase.isNotBlank() ->
+                localBase + "file/" + requestUrl
+            requestUrl.startsWith("clan://") -> {
+                val rest = requestUrl.removePrefix("clan://")
+                "http://${rest.substringBefore('/')}/file/${rest.substringAfter('/', "")}"
+            }
+            else -> requestUrl
+        }
+    }
+
+    /** 照 ApiConfig.clanContentFix：内容里的 clan://localhost/、file:// 换成本机服务 file/ 前缀。 */
+    private fun clanContentFix(effectiveUrl: String, content: String): String {
+        val idx = effectiveUrl.indexOf("/file/")
+        if (idx < 0) return content
+        val fix = effectiveUrl.substring(0, idx + 6)
+        return content.replace("clan://localhost/", fix).replace("file://", fix)
     }
 
     /** 配置里 "./lib/x.js" 这类相对路径按配置地址解析（照 ApiConfig.fixContentPath 的规矩）。 */
